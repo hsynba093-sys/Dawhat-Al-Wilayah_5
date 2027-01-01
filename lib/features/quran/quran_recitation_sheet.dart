@@ -160,16 +160,15 @@ class _RecitationPlayerSheetState extends State<RecitationPlayerSheet> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  _ReciterSelector(
+                  _ReciterPickerButton(
                     label: l10n.quranRecitationReciterLabel,
-                    abdulBasitLabel: l10n.quranRecitationReciterAbdulBasit,
-                    minshawiLabel: l10n.quranRecitationReciterMinshawi,
                     selected: c.reciter,
                     enabled: c.isSourceEnabled,
                     primaryColor: primaryColor,
-                    onPrimaryColor: colorScheme.onPrimary,
+                    surfaceColor: surfaceColor,
                     mutedBg: mutedBg,
                     borderColor: borderColor,
+                    textPrimary: textPrimary,
                     textSecondary: textSecondary,
                     onSelected: (reciter) => unawaited(c.selectReciter(reciter)),
                   ),
@@ -422,120 +421,242 @@ class _SurahNavButton extends StatelessWidget {
   }
 }
 
-class _ReciterSelector extends StatelessWidget {
-  const _ReciterSelector({
+class _ReciterPickerButton extends StatelessWidget {
+  const _ReciterPickerButton({
     required this.label,
-    required this.abdulBasitLabel,
-    required this.minshawiLabel,
     required this.selected,
     required this.enabled,
     required this.primaryColor,
-    required this.onPrimaryColor,
+    required this.surfaceColor,
     required this.mutedBg,
     required this.borderColor,
+    required this.textPrimary,
     required this.textSecondary,
     required this.onSelected,
   });
 
   final String label;
-  final String abdulBasitLabel;
-  final String minshawiLabel;
   final RecitationReciter selected;
   final bool enabled;
   final Color primaryColor;
-  final Color onPrimaryColor;
+  final Color surfaceColor;
   final Color mutedBg;
   final Color borderColor;
+  final Color textPrimary;
   final Color textSecondary;
   final ValueChanged<RecitationReciter> onSelected;
 
-  String _shortLabel(RecitationReciter reciter) {
-    switch (reciter) {
-      case RecitationReciter.abdulbasit:
-        return abdulBasitLabel;
-      case RecitationReciter.minshawi:
-        return minshawiLabel;
+  Future<void> _openPicker(BuildContext context) async {
+    final direction = Directionality.of(context);
+    final chosen = await showModalBottomSheet<RecitationReciter>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: surfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        return Directionality(
+          textDirection: direction,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: borderColor,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: textPrimary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: MaterialLocalizations.of(sheetContext)
+                          .closeButtonTooltip,
+                      onPressed: () => Navigator.of(sheetContext).maybePop(),
+                      icon: Icon(Icons.close_rounded, color: textSecondary),
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  QuranFoundationRecitationSource.sourceName,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: RecitationReciter.values.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (itemContext, index) {
+                      final reciter = RecitationReciter.values[index];
+                      final isSelected = reciter == selected;
+                      return Semantics(
+                        label: reciter.shortName,
+                        button: true,
+                        selected: isSelected,
+                        child: Material(
+                          key: ValueKey<String>('reciter_option_${reciter.id}'),
+                          color: isSelected
+                              ? primaryColor.withAlpha(24)
+                              : mutedBg,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(
+                              color: isSelected ? primaryColor : borderColor,
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () => Navigator.of(sheetContext).pop(reciter),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 52),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: ExcludeSemantics(
+                                        child: Text(
+                                          reciter.shortName,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                            color: isSelected
+                                                ? primaryColor
+                                                : textPrimary,
+                                            fontWeight: isSelected
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Icon(
+                                      isSelected
+                                          ? Icons.check_circle_rounded
+                                          : Icons.radio_button_unchecked_rounded,
+                                      size: 22,
+                                      color: isSelected
+                                          ? primaryColor
+                                          : textSecondary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (chosen != null) {
+      onSelected(chosen);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          label,
-          textAlign: TextAlign.center,
-          style: theme.textTheme.labelMedium?.copyWith(
-            color: textSecondary,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            for (var i = 0; i < RecitationReciter.values.length; i++) ...[
-              if (i > 0) const SizedBox(width: 8),
-              Expanded(
-                child: _buildOption(
-                  context,
-                  RecitationReciter.values[i],
-                ),
-              ),
-            ],
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildOption(BuildContext context, RecitationReciter reciter) {
-    final isSelected = reciter == selected;
-    final bgColor = isSelected
-        ? (enabled ? primaryColor : primaryColor.withAlpha(115))
-        : mutedBg;
-    final fgColor = isSelected
-        ? onPrimaryColor
-        : (enabled ? textSecondary : textSecondary.withAlpha(115));
-    final sideColor = isSelected
-        ? (enabled ? primaryColor : primaryColor.withAlpha(115))
-        : borderColor;
+    final effectiveTitleColor =
+        enabled ? textPrimary : textPrimary.withAlpha(115);
+    final effectiveSubColor =
+        enabled ? textSecondary : textSecondary.withAlpha(115);
+    final effectiveIconColor =
+        enabled ? primaryColor : textSecondary.withAlpha(115);
 
     return Semantics(
-      label: reciter.shortName,
+      label: '$label: ${selected.shortName}',
       button: true,
-      selected: isSelected,
       enabled: enabled,
       child: Material(
-        key: ValueKey<String>('reciter_option_${reciter.id}'),
-        color: bgColor,
+        key: const ValueKey<String>('reciter_picker_button'),
+        color: mutedBg,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: sideColor),
+          side: BorderSide(color: borderColor),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: enabled ? () => onSelected(reciter) : null,
+          onTap: enabled ? () => unawaited(_openPicker(context)) : null,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
+            constraints: const BoxConstraints(minHeight: 52),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Center(
-                child: ExcludeSemantics(
-                  child: Text(
-                    _shortLabel(reciter),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: fgColor,
-                          fontWeight:
-                              isSelected ? FontWeight.w700 : FontWeight.w500,
-                        ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.record_voice_over_rounded,
+                    size: 20,
+                    color: effectiveIconColor,
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ExcludeSemantics(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            label,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: effectiveSubColor,
+                            ),
+                          ),
+                          Text(
+                            selected.shortName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: effectiveTitleColor,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: effectiveSubColor,
+                  ),
+                ],
               ),
             ),
           ),

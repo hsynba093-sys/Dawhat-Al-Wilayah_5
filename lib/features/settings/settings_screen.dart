@@ -9,6 +9,7 @@ import '../backup/backup_service.dart';
 import '../notifications/prayer_notification_service.dart';
 import '../notifications/prayer_notifications_screen.dart';
 import '../onboarding/welcome_screen.dart';
+import '../quran/quran_recitation_contracts.dart';
 import '../quran/quran_service.dart';
 import 'settings_controller.dart';
 
@@ -21,7 +22,7 @@ class SettingsScreen extends StatelessWidget {
     this.backupService = const BackupService(),
   });
 
-  static const String appVersion = '0.2.0+49';
+  static const String appVersion = '0.2.0+50';
 
   final SettingsController controller;
   final LocationController? locationController;
@@ -463,7 +464,8 @@ class SettingsScreen extends StatelessWidget {
                           ),
                           const SizedBox(height: AppSpacing.xs),
                           Text(
-                            l10n.aboutRecitationAttribution,
+                            QuranFoundationRecitationSource
+                                .allRecitersAttribution,
                             style: Theme.of(context)
                                 .textTheme
                                 .bodySmall

@@ -12,11 +12,16 @@ enum RecitationPlaybackStatus {
   error,
 }
 
-/// القرّاء المدعومون في مشغّل التلاوة عبر Quran Foundation.
+/// القرّاء المدعومون في مشغّل التلاوة عبر Quran Foundation (المصدر الوحيد للقائمة).
+/// لإضافة قارئ جديد لاحقاً: أضف عنصراً واحداً هنا فقط.
 enum RecitationReciter {
   abdulbasit(
     id: 'abdulbasit',
     shortName: 'عبد الباسط عبد الصمد (مرتل)',
+  ),
+  abdulbasitMujawwad(
+    id: 'abdulbasit_mujawwad',
+    shortName: 'عبد الباسط عبد الصمد (مجوّد)',
   ),
   minshawi(
     id: 'minshawi',
@@ -286,6 +291,22 @@ AyahTimestamp? findTimestampAtPositionMs(
   return null;
 }
 
+/// يعيد توقيت بداية آية محددة داخل مصفوفة التوقيتات أو `null` إذا لم تتوفر.
+AyahTimestamp? findTimestampForAyah(
+  List<AyahTimestamp> timestamps,
+  int ayahNumber,
+) {
+  if (timestamps.isEmpty || ayahNumber < 1) {
+    return null;
+  }
+  for (final item in timestamps) {
+    if (item.ayahNumber == ayahNumber) {
+      return item;
+    }
+  }
+  return null;
+}
+
 /// واجهة مصدر التلاوة الذي يجلب رابط الصوت (HTTPS) لسورة كاملة.
 abstract class QuranRecitationSource {
   RecitationSourceInfo get info;
@@ -330,6 +351,13 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
 
   static String attributionFor(RecitationReciter reciter) =>
       '${reciter.shortName} - المصدر: $sourceName';
+
+  /// قائمة جميع القرّاء المفعّلين مع الإسناد الكامل، مشتقة من [RecitationReciter.values].
+  static String get allRecitersAttribution {
+    final names =
+        RecitationReciter.values.reversed.map((r) => r.shortName).join('، ');
+    return 'التلاوة: $names - المصدر: $sourceName';
+  }
 
   final String endpoint;
   final String apiKey;
