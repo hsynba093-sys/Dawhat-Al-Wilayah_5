@@ -110,12 +110,24 @@ class QuranService {
     return buffer.toString();
   }
 
+  /// يصحّح عرض أسماء السور الأربعة ذات الهمزة الناقصة أو المكسورة في quran-data.xml
+  /// (إبراهيم، سبأ، الإنسان، النبأ) في طبقة العرض فقط دون تعديل ملف البيانات أو الخط.
+  static String normalizeDisplaySurahName(int surahNumber, String name) {
+    return switch (surahNumber) {
+      14 => 'إبراهيم',
+      34 => 'سبأ',
+      76 => 'الإنسان',
+      78 => 'النبأ',
+      _ => name,
+    };
+  }
+
   /// يعيد اسم السورة المناسب للعرض بخط SurahNames فقط دون تغيير البيانات أو البحث.
   static String displaySurahNameForFont(int surahNumber, String name) {
     return switch (surahNumber) {
       82 => 'الإنفطار',
       84 => 'الإنشقاق',
-      _ => name,
+      _ => normalizeDisplaySurahName(surahNumber, name),
     };
   }
 
@@ -321,8 +333,11 @@ class QuranService {
       surahs.add(
         QuranSurah(
           number: surahNumber,
-          name: metadata.surahNameFor(surahNumber) ??
-              QuranSurahNames.nameFor(surahNumber),
+          name: normalizeDisplaySurahName(
+            surahNumber,
+            metadata.surahNameFor(surahNumber) ??
+                QuranSurahNames.nameFor(surahNumber),
+          ),
           ayahs: List<QuranAyah>.unmodifiable(ayahs),
           normalizedAyahs: List<String>.unmodifiable(normalized),
           imlaeiAyahs: List<String>.unmodifiable(imlaei),

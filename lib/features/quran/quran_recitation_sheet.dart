@@ -6,6 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../l10n/app_localizations.dart';
 import 'quran_recitation_contracts.dart';
 import 'quran_recitation_controller.dart';
+import 'quran_service.dart';
 
 /// لوحة سفلية بسيطة ومتجاوبة لمشغّل التلاوة عبر الإنترنت (سورة كاملة).
 class RecitationPlayerSheet extends StatefulWidget {
@@ -90,9 +91,12 @@ class _RecitationPlayerSheetState extends State<RecitationPlayerSheet> {
                 : state.position;
             final canSeek = durationMs > 0 && c.isSourceEnabled && !isError;
 
-            final surahHeading = c.surahName.trim().isNotEmpty
-                ? 'سورة ${c.surahName.trim()}'
-                : 'سورة ${c.surahNumber}';
+            final rawSurahName = c.surahName.trim();
+            final normalizedSurahName = QuranService.normalizeDisplaySurahName(
+              c.surahNumber,
+              rawSurahName.isNotEmpty ? rawSurahName : '${c.surahNumber}',
+            );
+            final surahHeading = 'سورة $normalizedSurahName';
 
             final attributionText = c.isSourceEnabled
                 ? c.source.info.name

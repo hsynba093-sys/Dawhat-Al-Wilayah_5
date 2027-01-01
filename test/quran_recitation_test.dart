@@ -753,7 +753,7 @@ void main() {
   });
 
   group('SettingsScreen About', () {
-    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+46 في عن التطبيق',
+    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+47 في عن التطبيق',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final settings = SettingsController();
@@ -771,7 +771,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(attribution, findsOneWidget);
-      expect(find.textContaining('0.2.0+46'), findsOneWidget);
+      expect(find.textContaining('0.2.0+47'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -1008,6 +1008,33 @@ void main() {
       expect(controller.surahNumber, 2);
       expect(callsPerSurah[2], 1);
       expect(engine.lastPlayedUrl, 'https://audio.example.com/surah/2.mp3');
+    });
+
+    test('يصحّح أسماء السور (إبراهيم، سبأ، الإنسان، النبأ) في إشعار الوسائط',
+        () {
+      const cases = <(int, String, String)>[
+        (14, 'ابراهيم', 'سورة إبراهيم'),
+        (34, 'سبإ', 'سورة سبأ'),
+        (76, 'الانسان', 'سورة الإنسان'),
+        (78, 'النبإ', 'سورة النبأ'),
+      ];
+
+      for (final (surahNumber, rawName, expectedTitle) in cases) {
+        final controller = QuranRecitationController(
+          surahNumber: surahNumber,
+          surahName: rawName,
+          source: _FakeRecitationSource(),
+          engine: _FakeAudioEngine(),
+          autoAdvance: false,
+        );
+        final handler = QuranRecitationAudioHandler(controller);
+        try {
+          expect(handler.mediaItem.value?.title, expectedTitle);
+        } finally {
+          handler.detach();
+          controller.dispose();
+        }
+      }
     });
   });
 }

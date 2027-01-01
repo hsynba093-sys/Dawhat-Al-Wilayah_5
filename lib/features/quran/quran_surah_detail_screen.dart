@@ -3714,7 +3714,7 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
   }
 }
 
-/// عنوان السورة بخط SurahNames وتحته البسملة بسطر منفرد متمركز عند وجودها
+/// عنوان السورة بخط SurahNames وتحته حقل مستقل للبسملة متمركز تماماً بزخرفة متناظرة
 /// (لغير الفاتحة حيث البسملة هي الآية 1، والتوبة حيث لا بسملة).
 class _SurahHeaderBlock extends StatelessWidget {
   const _SurahHeaderBlock({
@@ -3738,109 +3738,181 @@ class _SurahHeaderBlock extends StatelessWidget {
       surahNumber,
       surahName,
     );
-    final basmalaStyle = (ayahStyle ?? Theme.of(context).textTheme.bodyLarge)
-        ?.copyWith(
-      fontFamily: QuranService.quranFontFamily,
-      fontSize: ((ayahStyle?.fontSize ?? 20.0) * 0.92),
-      color: palette.textPrimary,
-    );
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.xs,
-      ),
-      decoration: BoxDecoration(
-        color: palette.primarySoft,
-        borderRadius: BorderRadius.circular(AppRadii.sm),
-      ),
+    final hasBasmala = basmala != null && basmala!.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.center,
-            child: Text(
-              displayName,
-              textDirection: TextDirection.rtl,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              softWrap: false,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontFamily: QuranService.surahNamesFontFamily,
-                    fontSize: 30,
-                    letterSpacing: 0,
-                    fontWeight: FontWeight.w400,
-                    height: 1.35,
-                    color: palette.primary,
-                  ),
+          Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.xs,
+            ),
+            decoration: BoxDecoration(
+              color: palette.primarySoft,
+              borderRadius: BorderRadius.circular(AppRadii.sm),
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.center,
+              child: Text(
+                displayName,
+                textDirection: TextDirection.rtl,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                softWrap: false,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontFamily: QuranService.surahNamesFontFamily,
+                      fontSize: 30,
+                      letterSpacing: 0,
+                      fontWeight: FontWeight.w400,
+                      height: 1.35,
+                      color: palette.primary,
+                    ),
+              ),
             ),
           ),
-          if (basmala != null && basmala!.isNotEmpty) ...[
+          if (hasBasmala) ...[
             const SizedBox(height: AppSpacing.xs),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-              child: Row(
-                textDirection: TextDirection.rtl,
-                children: [
-                  Expanded(
-                    child: Divider(
-                      color: palette.primary.withAlpha(80),
-                      thickness: 1,
-                      height: 1,
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Transform.rotate(
-                      angle: math.pi / 4,
-                      child: Container(
-                        width: 5,
-                        height: 5,
-                        color: palette.accent.withAlpha(170),
-                      ),
-                    ),
-                  ),
-                  Flexible(
-                    flex: 6,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.center,
-                      child: Text(
-                        basmala!,
-                        textDirection: TextDirection.rtl,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: basmalaStyle,
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Transform.rotate(
-                      angle: math.pi / 4,
-                      child: Container(
-                        width: 5,
-                        height: 5,
-                        color: palette.accent.withAlpha(170),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Divider(
-                      color: palette.primary.withAlpha(80),
-                      thickness: 1,
-                      height: 1,
-                    ),
-                  ),
-                ],
-              ),
+            _BasmalaBlock(
+              key: ValueKey<String>('basmala_block_$surahNumber'),
+              basmala: basmala!,
+              palette: palette,
+              ayahStyle: ayahStyle,
             ),
           ],
         ],
       ),
+    );
+  }
+}
+
+/// حقل مستقل للبسملة متمركز هندسياً بنسبة 50/50 بين جناحي زخرفة متناظرين،
+/// مع تصغير تلقائي على الشاشات الضيقة دون قص أو تغيير في نص البسملة.
+class _BasmalaBlock extends StatelessWidget {
+  const _BasmalaBlock({
+    super.key,
+    required this.basmala,
+    required this.palette,
+    this.ayahStyle,
+  });
+
+  final String basmala;
+  final AppPalette palette;
+  final TextStyle? ayahStyle;
+
+  static const double _minOrnamentReserve = 64.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final basmalaStyle = (ayahStyle ?? Theme.of(context).textTheme.bodyLarge)
+        ?.copyWith(
+      fontFamily: QuranService.quranFontFamily,
+      fontSize: ((ayahStyle?.fontSize ?? 20.0) * 0.92),
+      letterSpacing: 0,
+      height: 1.5,
+      color: palette.textPrimary,
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: palette.surfaceMuted.withAlpha(110),
+        borderRadius: BorderRadius.circular(AppRadii.sm),
+        border: Border.all(
+          color: palette.primary.withAlpha(38),
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxTextWidth =
+              math.max(0.0, constraints.maxWidth - _minOrnamentReserve);
+          return Row(
+            textDirection: TextDirection.rtl,
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: _BasmalaOrnamentWing(
+                  key: const ValueKey<String>('basmala_wing_right'),
+                  diamondOnLeft: true,
+                  lineColor: palette.primary.withAlpha(90),
+                  accentColor: palette.accent.withAlpha(185),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxTextWidth),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: Text(
+                    basmala,
+                    textDirection: TextDirection.rtl,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: basmalaStyle,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: _BasmalaOrnamentWing(
+                  key: const ValueKey<String>('basmala_wing_left'),
+                  diamondOnLeft: false,
+                  lineColor: palette.primary.withAlpha(90),
+                  accentColor: palette.accent.withAlpha(185),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _BasmalaOrnamentWing extends StatelessWidget {
+  const _BasmalaOrnamentWing({
+    super.key,
+    required this.diamondOnLeft,
+    required this.lineColor,
+    required this.accentColor,
+  });
+
+  final bool diamondOnLeft;
+  final Color lineColor;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final diamond = Transform.rotate(
+      angle: math.pi / 4,
+      child: Container(
+        width: 5,
+        height: 5,
+        color: accentColor,
+      ),
+    );
+    final line = Expanded(
+      child: Divider(
+        color: lineColor,
+        thickness: 1,
+        height: 1,
+      ),
+    );
+    return Row(
+      textDirection: TextDirection.ltr,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: diamondOnLeft
+          ? <Widget>[diamond, const SizedBox(width: 6), line]
+          : <Widget>[line, const SizedBox(width: 6), diamond],
     );
   }
 }

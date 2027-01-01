@@ -9,6 +9,7 @@ import 'audioplayers_engine.dart';
 import 'quran_models.dart';
 import 'quran_recitation_contracts.dart';
 import 'quran_recitation_controller.dart';
+import 'quran_service.dart';
 
 /// معالج الوسائط في الخلفية وعلى شاشة القفل مع إشعار الوسائط وأزرار السماعة.
 class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
@@ -33,8 +34,11 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
   void _syncFromController() {
     final surahNum = controller.surahNumber;
     final rawName = controller.surahName.trim();
-    final title =
-        'سورة ${rawName.isNotEmpty ? rawName : QuranSurahNames.nameFor(surahNum)}';
+    final displaySurahName = QuranService.normalizeDisplaySurahName(
+      surahNum,
+      rawName.isNotEmpty ? rawName : QuranSurahNames.nameFor(surahNum),
+    );
+    final title = 'سورة $displaySurahName';
     final state = controller.playback;
     final duration = state.duration > Duration.zero ? state.duration : null;
 

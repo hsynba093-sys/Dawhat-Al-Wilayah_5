@@ -1172,9 +1172,12 @@ class _QuranSurahListScreenState extends State<QuranSurahListScreen> {
               final isCompleted =
                   _khatmahState.completedParts.contains(juz.number);
               final surah = _document.findByNumber(juz.surahNumber);
-              final surahLabel = surah?.name ??
-                  _document.metadata.surahNameFor(juz.surahNumber) ??
-                  QuranSurahNames.nameFor(juz.surahNumber);
+              final surahLabel = QuranService.normalizeDisplaySurahName(
+                juz.surahNumber,
+                surah?.name ??
+                    _document.metadata.surahNameFor(juz.surahNumber) ??
+                    QuranSurahNames.nameFor(juz.surahNumber),
+              );
               final startPage = _document.metadata.pageForAyah(
                 juz.surahNumber,
                 juz.ayahNumber,
@@ -1315,9 +1318,12 @@ class _QuranSurahListScreenState extends State<QuranSurahListScreen> {
       itemBuilder: (context, index) {
         final hizb = hizbStarts[index];
         final surah = _document.findByNumber(hizb.surahNumber);
-        final surahLabel = surah?.name ??
-            _document.metadata.surahNameFor(hizb.surahNumber) ??
-            QuranSurahNames.nameFor(hizb.surahNumber);
+        final surahLabel = QuranService.normalizeDisplaySurahName(
+          hizb.surahNumber,
+          surah?.name ??
+              _document.metadata.surahNameFor(hizb.surahNumber) ??
+              QuranSurahNames.nameFor(hizb.surahNumber),
+        );
         final juzNum = _document.metadata.juzForAyah(
           hizb.surahNumber,
           hizb.ayahNumber,

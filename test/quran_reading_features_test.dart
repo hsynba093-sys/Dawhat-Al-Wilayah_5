@@ -2128,5 +2128,186 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    test('يصحّح عرض أسماء السور (إبراهيم، سبأ، الإنسان، النبأ) مع الحفاظ على 82 و84 للخط',
+        () {
+      expect(QuranService.normalizeDisplaySurahName(14, 'ابراهيم'), 'إبراهيم');
+      expect(QuranService.normalizeDisplaySurahName(34, 'سبإ'), 'سبأ');
+      expect(QuranService.normalizeDisplaySurahName(76, 'الانسان'), 'الإنسان');
+      expect(QuranService.normalizeDisplaySurahName(78, 'النبإ'), 'النبأ');
+      expect(QuranService.normalizeDisplaySurahName(1, 'الفاتحة'), 'الفاتحة');
+
+      expect(QuranService.displaySurahNameForFont(14, 'ابراهيم'), 'إبراهيم');
+      expect(QuranService.displaySurahNameForFont(34, 'سبإ'), 'سبأ');
+      expect(QuranService.displaySurahNameForFont(76, 'الانسان'), 'الإنسان');
+      expect(QuranService.displaySurahNameForFont(78, 'النبإ'), 'النبأ');
+      expect(QuranService.displaySurahNameForFont(82, 'الانفطار'), 'الإنفطار');
+      expect(QuranService.displaySurahNameForFont(84, 'الانشقاق'), 'الإنشقاق');
+
+      const rawMetadata = QuranMetadata(
+        surahNames: <int, String>{
+          14: 'ابراهيم',
+          34: 'سبإ',
+          76: 'الانسان',
+          78: 'النبإ',
+          82: 'الإنفطار',
+          84: 'الإنشقاق',
+        },
+        revelationTypes: <int, RevelationType>{},
+        juzStarts: <QuranJuzStart>[],
+        hizbQuarters: <QuranDivisionStart>[],
+        pageStarts: <QuranDivisionStart>[],
+        sajdas: <QuranSajda>[],
+        sajdasByKey: <String, QuranSajda>{},
+      );
+      final parsed = QuranService.parseTanzilText(
+        '14|1|الٓر\n34|1|ٱلْحَمْدُ لِلَّهِ\n76|1|هَلْ أَتَىٰ\n78|1|عَمَّ يَتَسَآءَلُونَ\n',
+        metadata: rawMetadata,
+      );
+      expect(parsed.findByNumber(14)?.name, 'إبراهيم');
+      expect(parsed.findByNumber(34)?.name, 'سبأ');
+      expect(parsed.findByNumber(76)?.name, 'الإنسان');
+      expect(parsed.findByNumber(78)?.name, 'النبأ');
+
+      final realDoc = _loadRealQuranDocument();
+      expect(realDoc.findByNumber(14)?.name, 'إبراهيم');
+      expect(realDoc.findByNumber(34)?.name, 'سبأ');
+      expect(realDoc.findByNumber(76)?.name, 'الإنسان');
+      expect(realDoc.findByNumber(78)?.name, 'النبأ');
+    });
+
+    testWidgets('يتمركز حقل البسملة المستقل بتناظر هندسي على شاشة ضيقة دون قص',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final doc = _loadRealQuranDocument();
+      final ikhlas = doc.findByNumber(112)!;
+      final fakeService = _FakeQuranService(doc);
+      const readingService = QuranReadingService();
+
+      await readingService.savePreferences(
+        const QuranReadingPreferences(mode: QuranReadingMode.ayahByAyah),
+      );
+      await tester.pumpWidget(
+        _wrapRtl(
+          QuranSurahDetailScreen(
+            key: const ValueKey<String>('narrow_basmala_ikhlas'),
+            surah: ikhlas,
+            initialFavorite: false,
+            allSurahs: doc.surahs,
+            metadata: doc.metadata,
+            service: fakeService,
+            readingService: readingService,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final blockFinder = find.byKey(const ValueKey<String>('basmala_block_112'));
+      final rightWingFinder =
+          find.byKey(const ValueKey<String>('basmala_wing_right'));
+      final leftWingFinder =
+          find.byKey(const ValueKey<String>('basmala_wing_left'));
+      final basmalaFinder = find.descendant(
+        of: blockFinder,
+        matching: find.text(QuranService.basmalaText),
+      );
+
+      expect(blockFinder, findsOneWidget);
+      expect(rightWingFinder, findsOneWidget);
+      expect(leftWingFinder, findsOneWidget);
+      expect(basmalaFinder, findsOneWidget);
+
+      final basmalaWidget = tester.widget<Text>(basmalaFinder);
+      expect(basmalaWidget.textAlign, TextAlign.center);
+      expect(basmalaWidget.maxLines, 1);
+
+      final rightRect = tester.getRect(rightWingFinder);
+      final leftRect = tester.getRect(leftWingFinder);
+      final blockCenterX = tester.getCenter(blockFinder).dx;
+      final basmalaCenterX = tester.getCenter(basmalaFinder).dx;
+
+      expect((rightRect.width - leftRect.width).abs(), lessThan(1.0));
+      expect((basmalaCenterX - blockCenterX).abs(), lessThan(1.0));
+      expect(rightRect.center.dx, greaterThan(basmalaCenterX));
+      expect(leftRect.center.dx, lessThan(basmalaCenterX));
+
+      final rightDiamondX = tester
+          .getCenter(
+            find.descendant(
+              of: rightWingFinder,
+              matching: find.byType(Transform),
+            ),
+          )
+          .dx;
+      final rightLineX = tester
+          .getCenter(
+            find.descendant(
+              of: rightWingFinder,
+              matching: find.byType(Divider),
+            ),
+          )
+          .dx;
+      final leftDiamondX = tester
+          .getCenter(
+            find.descendant(
+              of: leftWingFinder,
+              matching: find.byType(Transform),
+            ),
+          )
+          .dx;
+      final leftLineX = tester
+          .getCenter(
+            find.descendant(
+              of: leftWingFinder,
+              matching: find.byType(Divider),
+            ),
+          )
+          .dx;
+
+      // المعينان على الحافتين الداخليتين بجوار نص البسملة في كلا الجناحين.
+      expect(rightDiamondX, lessThan(rightLineX));
+      expect(leftDiamondX, greaterThan(leftLineX));
+      expect(tester.takeException(), isNull);
+
+      // الفاتحة والتوبة تبقيان بلا حقل بسملة مستقل.
+      await tester.pumpWidget(
+        _wrapRtl(
+          QuranSurahDetailScreen(
+            key: const ValueKey<String>('narrow_basmala_fatiha'),
+            surah: doc.findByNumber(1)!,
+            initialFavorite: false,
+            allSurahs: doc.surahs,
+            metadata: doc.metadata,
+            service: fakeService,
+            readingService: readingService,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey<String>('basmala_block_1')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(
+        _wrapRtl(
+          QuranSurahDetailScreen(
+            key: const ValueKey<String>('narrow_basmala_tawbah'),
+            surah: doc.findByNumber(9)!,
+            initialFavorite: false,
+            allSurahs: doc.surahs,
+            metadata: doc.metadata,
+            service: fakeService,
+            readingService: readingService,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey<String>('basmala_block_9')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
