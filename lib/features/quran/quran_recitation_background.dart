@@ -60,6 +60,8 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
 
     final isPlaying = state.status == RecitationPlaybackStatus.playing;
     final isLoading = state.status == RecitationPlaybackStatus.loading;
+    final keepPlayingState =
+        isPlaying || (isLoading && controller.isTransitioningToPlay);
     final processingState = switch (state.status) {
       RecitationPlaybackStatus.loading => AudioProcessingState.loading,
       RecitationPlaybackStatus.playing ||
@@ -78,7 +80,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
     final now = DateTime.now();
     final stateChanged = mediaChanged ||
         _lastProcessingState != processingState ||
-        _lastPlaying != isPlaying ||
+        _lastPlaying != keepPlayingState ||
         _lastLoading != isLoading;
 
     final shouldEmitPositionTick = _shouldEmitPositionUpdate(
@@ -92,7 +94,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
     }
 
     _lastProcessingState = processingState;
-    _lastPlaying = isPlaying;
+    _lastPlaying = keepPlayingState;
     _lastLoading = isLoading;
     _lastEmittedPosition = clampedPosition;
     _lastEmitTime = now;
@@ -118,7 +120,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
         },
         androidCompactActionIndices: const <int>[0, 1, 2],
         processingState: processingState,
-        playing: isPlaying,
+        playing: keepPlayingState,
         updatePosition: clampedPosition,
         bufferedPosition: clampedPosition,
         speed: isPlaying ? 1.0 : 0.0,
@@ -174,7 +176,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> onTaskRemoved() async {
-    if (!controller.isPlaying) {
+    if (!controller.isPlaying && !controller.isLoading) {
       await stop();
     }
   }
@@ -297,8 +299,8 @@ class QuranRecitationService {
           androidNotificationChannelDescription:
               'التحكم في تشغيل التلاوة في الخلفية وعلى شاشة القفل',
           androidNotificationIcon: notificationIconResource,
-          androidNotificationOngoing: true,
-          androidStopForegroundOnPause: true,
+          androidNotificationOngoing: false,
+          androidStopForegroundOnPause: false,
           androidNotificationClickStartsActivity: true,
           androidResumeOnClick: true,
         ),
@@ -324,6 +326,8 @@ class QuranRecitationService {
       surahName: initialSurahName,
       source: const QuranFoundationRecitationSource(),
       engine: AudioplayersQuranEngine(),
+      maxTransientRetries: 2,
+      retryBaseDelay: const Duration(milliseconds: 600),
       onBeforePlay: () async {
         await _requestNotificationPermissionOnce();
         await _audioSession?.setActive(true);

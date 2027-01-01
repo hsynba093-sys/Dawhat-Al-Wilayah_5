@@ -745,7 +745,7 @@ void main() {
   });
 
   group('SettingsScreen About', () {
-    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+45 في عن التطبيق',
+    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+46 في عن التطبيق',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final settings = SettingsController();
@@ -763,7 +763,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(attribution, findsOneWidget);
-      expect(find.textContaining('0.2.0+45'), findsOneWidget);
+      expect(find.textContaining('0.2.0+46'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -895,6 +895,111 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(states.length, 2);
       expect(states.last.updatePosition, const Duration(seconds: 20));
+    });
+
+    test('التبديل بين السور لا يمر بـ idle ويُبقي loading فعّالاً ولا ينتظر مزامنة الشاشة',
+        () async {
+      final secondUrlCompleter = Completer<String>();
+      final syncCompleter = Completer<String?>();
+      final source = _FakeRecitationSource(
+        urlForSurah: (surah) {
+          if (surah == 2) {
+            return secondUrlCompleter.future;
+          }
+          return Future<String>.value('https://audio.example.com/surah/$surah.mp3');
+        },
+      );
+      final engine = _FakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 1,
+        surahName: 'الفاتحة',
+        source: source,
+        engine: engine,
+        autoAdvance: false,
+        onChangeSurah: (_) => syncCompleter.future,
+      );
+      final handler = QuranRecitationAudioHandler(controller);
+      final emittedStates = <AudioProcessingState>[];
+      final sub = handler.playbackState.listen((s) {
+        emittedStates.add(s.processingState);
+      });
+      addTearDown(() async {
+        await sub.cancel();
+        handler.detach();
+        controller.dispose();
+        if (!syncCompleter.isCompleted) {
+          syncCompleter.complete(null);
+        }
+        if (!secondUrlCompleter.isCompleted) {
+          secondUrlCompleter.complete('https://audio.example.com/surah/2.mp3');
+        }
+      });
+
+      await handler.play();
+      await Future<void>.delayed(Duration.zero);
+      emittedStates.clear();
+
+      // رغم تعلّق مزامنة الشاشة ورابط السورة التالية، يدخل loading فوراً دون idle.
+      final nextFuture = handler.skipToNext();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(emittedStates.contains(AudioProcessingState.idle), isFalse);
+      expect(handler.playbackState.value.processingState, AudioProcessingState.loading);
+      expect(handler.playbackState.value.playing, isTrue);
+      expect(handler.playbackState.value.speed, 0.0);
+      expect(controller.surahNumber, 2);
+
+      // بمجرد وصول الرابط يبدأ التشغيل حتى لو بقيت مزامنة الشاشة معلّقة.
+      secondUrlCompleter.complete('https://audio.example.com/surah/2.mp3');
+      await nextFuture;
+      expect(handler.playbackState.value.processingState, AudioProcessingState.ready);
+      expect(handler.playbackState.value.playing, isTrue);
+      expect(engine.lastPlayedUrl, 'https://audio.example.com/surah/2.mp3');
+
+      syncCompleter.complete('البقرة');
+      await Future<void>.delayed(Duration.zero);
+    });
+
+    test('يجلب رابط السورة التالية مسبقاً ويعيد المحاولة المحدودة عند ضعف الشبكة',
+        () async {
+      final callsPerSurah = <int, int>{};
+      final source = _FakeRecitationSource(
+        urlForSurah: (surah) async {
+          final count = (callsPerSurah[surah] ?? 0) + 1;
+          callsPerSurah[surah] = count;
+          if (surah == 1 && count <= 2) {
+            throw const RecitationException(
+              RecitationErrorKind.networkUnavailable,
+            );
+          }
+          return 'https://audio.example.com/surah/$surah.mp3';
+        },
+      );
+      final engine = _FakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 1,
+        surahName: 'الفاتحة',
+        source: source,
+        engine: engine,
+        maxTransientRetries: 2,
+        retryBaseDelay: Duration.zero,
+      );
+      addTearDown(controller.dispose);
+
+      // السورة 1 تفشل مرتين ثم تنجح في المحاولة الثالثة.
+      await controller.play();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.playback.status, RecitationPlaybackStatus.playing);
+      expect(callsPerSurah[1], 3);
+      // تم جلب رابط السورة 2 مسبقاً بعد بدء تشغيل السورة 1.
+      expect(callsPerSurah[2], 1);
+
+      // الانتقال للسورة 2 يستخدم الرابط المحفوظ مسبقاً دون طلب جديد.
+      await controller.nextSurah();
+      expect(controller.surahNumber, 2);
+      expect(callsPerSurah[2], 1);
+      expect(engine.lastPlayedUrl, 'https://audio.example.com/surah/2.mp3');
     });
   });
 }

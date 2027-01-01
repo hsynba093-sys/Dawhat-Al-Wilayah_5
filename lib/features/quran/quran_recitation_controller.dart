@@ -7,7 +7,8 @@ import 'quran_models.dart';
 import 'quran_recitation_contracts.dart';
 
 /// متحكّم تشغيل التلاوة عبر الإنترنت (سورة كاملة لكل ملف، بدون تنزيل).
-/// يدعم التشغيل في الخلفية والانتقال التلقائي للسورة التالية والتعامل مع المكالمات ونزع السماعة.
+/// يدعم التشغيل في الخلفية والانتقال التلقائي للسورة التالية والجلب المسبق لرابطها
+/// وإعادة المحاولة المحدودة عند ضعف الشبكة والتعامل مع المكالمات ونزع السماعة.
 class QuranRecitationController extends ChangeNotifier {
   QuranRecitationController({
     required int surahNumber,
@@ -16,6 +17,8 @@ class QuranRecitationController extends ChangeNotifier {
     QuranAudioEngine? engine,
     Future<String?> Function(int surahNumber)? onChangeSurah,
     this.autoAdvance = true,
+    this.maxTransientRetries = 0,
+    this.retryBaseDelay = const Duration(milliseconds: 600),
     this.onBeforePlay,
     this.onAfterStop,
   })  : _surahNumber = surahNumber.clamp(1, 114),
@@ -39,6 +42,12 @@ class QuranRecitationController extends ChangeNotifier {
   /// تفعيل الانتقال التلقائي للسورة التالية عند انتهاء الحالية.
   final bool autoAdvance;
 
+  /// عدد إعادة المحاولات الإضافية عند أخطاء الشبكة المؤقتة.
+  final int maxTransientRetries;
+
+  /// التأخير الأساسي قبل إعادة المحاولة (يتضاعف تدريجياً).
+  final Duration retryBaseDelay;
+
   /// رد نداء اختياري لتفعيل جلسة الصوت قبل بدء التشغيل.
   final Future<void> Function()? onBeforePlay;
 
@@ -48,12 +57,15 @@ class QuranRecitationController extends ChangeNotifier {
   Future<String?> Function(int surahNumber)? _onChangeSurah;
 
   final Map<int, String> _urlCache = <int, String>{};
+  final Map<int, Future<String>> _inFlightResolves = <int, Future<String>>{};
   int _surahNumber;
   String _surahName;
   RecitationPlaybackState _playback = RecitationPlaybackState.initial;
   bool _hasLoadedCurrentUrl = false;
   bool _resumeAfterInterruption = false;
+  bool _keepForegroundWhileLoading = false;
   int _loadOpId = 0;
+  int _surahSwitchSeq = 0;
   bool _disposed = false;
 
   StreamSubscription<Duration>? _positionSub;
@@ -68,6 +80,7 @@ class QuranRecitationController extends ChangeNotifier {
   bool get isSourceEnabled => _source.info.isEnabled;
   bool get isPlaying => _playback.status == RecitationPlaybackStatus.playing;
   bool get isLoading => _playback.status == RecitationPlaybackStatus.loading;
+  bool get isTransitioningToPlay => _keepForegroundWhileLoading;
   bool get isActive =>
       _playback.status == RecitationPlaybackStatus.playing ||
       _playback.status == RecitationPlaybackStatus.paused ||
@@ -122,6 +135,7 @@ class QuranRecitationController extends ChangeNotifier {
       unawaited(nextSurah());
       return;
     }
+    _keepForegroundWhileLoading = false;
     _playback = _playback.copyWith(
       status: RecitationPlaybackStatus.idle,
       position: Duration.zero,
@@ -146,6 +160,117 @@ class QuranRecitationController extends ChangeNotifier {
     return RecitationErrorKind.unknown;
   }
 
+  Future<String> _resolveValidatedUrlOnce(int targetSurah) {
+    final cached = _urlCache[targetSurah];
+    if (cached != null) {
+      return Future<String>.value(cached);
+    }
+    final existing = _inFlightResolves[targetSurah];
+    if (existing != null) {
+      return existing;
+    }
+
+    final future = _source.resolveAudioUrl(targetSurah).then((rawUrl) {
+      final validated = validateHttpsAudioUrl(rawUrl);
+      if (validated == null) {
+        throw const RecitationException(
+          RecitationErrorKind.invalidAudioUrl,
+          'Non-HTTPS audio URL rejected',
+        );
+      }
+      if (!_disposed) {
+        _urlCache[targetSurah] = validated;
+      }
+      return validated;
+    }).whenComplete(() {
+      _inFlightResolves.remove(targetSurah);
+    });
+
+    _inFlightResolves[targetSurah] = future;
+    return future;
+  }
+
+  Future<String> _resolveUrlWithRetry(int targetSurah, int opId) async {
+    final maxAttempts = maxTransientRetries < 0 ? 1 : maxTransientRetries + 1;
+    Object? lastError;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      if (_disposed || opId != _loadOpId || _surahNumber != targetSurah) {
+        throw const RecitationException(
+          RecitationErrorKind.unknown,
+          'Superseded load operation',
+        );
+      }
+      try {
+        return await _resolveValidatedUrlOnce(targetSurah);
+      } catch (e) {
+        lastError = e;
+        final kind = _classifyError(e);
+        final canRetry = kind == RecitationErrorKind.networkUnavailable &&
+            attempt + 1 < maxAttempts;
+        if (!canRetry) {
+          rethrow;
+        }
+        final delay = retryBaseDelay * (attempt + 1);
+        if (delay > Duration.zero) {
+          await Future<void>.delayed(delay);
+        }
+      }
+    }
+    throw lastError ??
+        const RecitationException(RecitationErrorKind.networkUnavailable);
+  }
+
+  Future<void> _playUrlWithRetry(String url, int targetSurah, int opId) async {
+    final maxAttempts = maxTransientRetries < 0 ? 1 : maxTransientRetries + 1;
+    Object? lastError;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      if (_disposed || opId != _loadOpId || _surahNumber != targetSurah) {
+        return;
+      }
+      try {
+        await _engine.setVolume(_fullVolume);
+        await _engine.playUrl(url);
+        return;
+      } catch (e) {
+        lastError = e;
+        final kind = _classifyError(e);
+        final canRetry = kind == RecitationErrorKind.networkUnavailable &&
+            attempt + 1 < maxAttempts;
+        if (!canRetry) {
+          rethrow;
+        }
+        final delay = retryBaseDelay * (attempt + 1);
+        if (delay > Duration.zero) {
+          await Future<void>.delayed(delay);
+        }
+      }
+    }
+    if (lastError != null) {
+      throw lastError;
+    }
+  }
+
+  void _prefetchNextSurahIfEnabled() {
+    if (_disposed || !autoAdvance || !isSourceEnabled || !canGoNext) {
+      return;
+    }
+    final next = _surahNumber + 1;
+    if (_urlCache.containsKey(next) || _inFlightResolves.containsKey(next)) {
+      return;
+    }
+    unawaited(
+      _resolveValidatedUrlOnce(next).then<void>(
+        (_) {},
+        onError: (Object error, StackTrace stackTrace) {
+          // الجلب المسبق تحسين اختياري ولا يؤثر على حالة السورة الحالية.
+          debugPrint(
+            'QuranRecitationController: prefetch surah $next failed: $error',
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> togglePlayPause() async {
     if (_playback.status == RecitationPlaybackStatus.playing ||
         _playback.status == RecitationPlaybackStatus.loading) {
@@ -161,6 +286,7 @@ class QuranRecitationController extends ChangeNotifier {
     }
     _resumeAfterInterruption = false;
     if (!isSourceEnabled) {
+      _keepForegroundWhileLoading = false;
       _playback = _playback.copyWith(
         status: RecitationPlaybackStatus.error,
         errorKind: RecitationErrorKind.sourceUnavailable,
@@ -173,36 +299,38 @@ class QuranRecitationController extends ChangeNotifier {
       return;
     }
 
-    if (onBeforePlay != null) {
-      try {
-        await onBeforePlay!();
-      } catch (_) {
-        // المتابعة حتى لو تعذّر تفعيل جلسة الصوت على بيئة اختبار أو منصة غير مدعومة.
-      }
-    }
-    if (_disposed) {
-      return;
-    }
-
     if (_playback.status == RecitationPlaybackStatus.paused &&
         _hasLoadedCurrentUrl) {
       final opId = ++_loadOpId;
+      if (onBeforePlay != null) {
+        try {
+          await onBeforePlay!();
+        } catch (_) {
+          // المتابعة حتى لو تعذّر تفعيل جلسة الصوت على بيئة اختبار أو منصة غير مدعومة.
+        }
+      }
+      if (_disposed || opId != _loadOpId) {
+        return;
+      }
       try {
         await _engine.setVolume(_fullVolume);
         await _engine.resume();
         if (_disposed || opId != _loadOpId) {
           return;
         }
+        _keepForegroundWhileLoading = false;
         _playback = _playback.copyWith(
           status: RecitationPlaybackStatus.playing,
           errorKind: RecitationErrorKind.none,
         );
         _safeNotify();
+        _prefetchNextSurahIfEnabled();
       } catch (e) {
         if (_disposed || opId != _loadOpId) {
           return;
         }
         _hasLoadedCurrentUrl = false;
+        _keepForegroundWhileLoading = false;
         _playback = _playback.copyWith(
           status: RecitationPlaybackStatus.error,
           errorKind: _classifyError(e),
@@ -225,9 +353,10 @@ class QuranRecitationController extends ChangeNotifier {
     await _loadAndPlayCurrentSurah();
   }
 
-  Future<void> _loadAndPlayCurrentSurah() async {
+  Future<void> _loadAndPlayCurrentSurah({bool stopPrevious = false}) async {
     final targetSurah = _surahNumber;
     final opId = ++_loadOpId;
+    _keepForegroundWhileLoading = true;
     _playback = _playback.copyWith(
       status: RecitationPlaybackStatus.loading,
       errorKind: RecitationErrorKind.none,
@@ -235,21 +364,15 @@ class QuranRecitationController extends ChangeNotifier {
     _safeNotify();
 
     try {
-      var url = _urlCache[targetSurah];
-      if (url == null) {
-        url = await _source.resolveAudioUrl(targetSurah);
+      if (stopPrevious) {
+        try {
+          await _engine.stop();
+        } catch (_) {
+          // تجاهل أخطاء الإيقاف عند تبديل السورة.
+        }
         if (_disposed || opId != _loadOpId || _surahNumber != targetSurah) {
           return;
         }
-        final validated = validateHttpsAudioUrl(url);
-        if (validated == null) {
-          throw const RecitationException(
-            RecitationErrorKind.invalidAudioUrl,
-            'Non-HTTPS audio URL rejected',
-          );
-        }
-        url = validated;
-        _urlCache[targetSurah] = url;
       }
 
       if (onBeforePlay != null) {
@@ -262,23 +385,32 @@ class QuranRecitationController extends ChangeNotifier {
       if (_disposed || opId != _loadOpId || _surahNumber != targetSurah) {
         return;
       }
-      await _engine.setVolume(_fullVolume);
-      await _engine.playUrl(url);
+
+      final url = await _resolveUrlWithRetry(targetSurah, opId);
       if (_disposed || opId != _loadOpId || _surahNumber != targetSurah) {
         return;
       }
+
+      await _playUrlWithRetry(url, targetSurah, opId);
+      if (_disposed || opId != _loadOpId || _surahNumber != targetSurah) {
+        return;
+      }
+
       _hasLoadedCurrentUrl = true;
+      _keepForegroundWhileLoading = false;
       _playback = _playback.copyWith(
         status: RecitationPlaybackStatus.playing,
         errorKind: RecitationErrorKind.none,
       );
       _safeNotify();
+      _prefetchNextSurahIfEnabled();
     } catch (e) {
       if (_disposed || opId != _loadOpId) {
         return;
       }
       _urlCache.remove(targetSurah);
       _hasLoadedCurrentUrl = false;
+      _keepForegroundWhileLoading = false;
       _playback = _playback.copyWith(
         status: RecitationPlaybackStatus.error,
         errorKind: _classifyError(e),
@@ -298,6 +430,7 @@ class QuranRecitationController extends ChangeNotifier {
     final opId = ++_loadOpId;
     if (wasLoading) {
       _hasLoadedCurrentUrl = false;
+      _keepForegroundWhileLoading = false;
       _playback = _playback.copyWith(
         status: RecitationPlaybackStatus.idle,
         errorKind: RecitationErrorKind.none,
@@ -319,6 +452,7 @@ class QuranRecitationController extends ChangeNotifier {
       if (_disposed || opId != _loadOpId) {
         return;
       }
+      _keepForegroundWhileLoading = false;
       _playback = _playback.copyWith(
         status: RecitationPlaybackStatus.paused,
         errorKind: RecitationErrorKind.none,
@@ -328,6 +462,7 @@ class QuranRecitationController extends ChangeNotifier {
       if (_disposed || opId != _loadOpId) {
         return;
       }
+      _keepForegroundWhileLoading = false;
       _playback = _playback.copyWith(
         status: RecitationPlaybackStatus.error,
         errorKind: _classifyError(e),
@@ -385,6 +520,7 @@ class QuranRecitationController extends ChangeNotifier {
     ++_loadOpId;
     _hasLoadedCurrentUrl = false;
     _resumeAfterInterruption = false;
+    _keepForegroundWhileLoading = false;
     _playback = RecitationPlaybackState.initial;
     _safeNotify();
     try {
@@ -426,46 +562,49 @@ class QuranRecitationController extends ChangeNotifier {
     }
   }
 
+  Future<void> _switchAdjacentSurah(int target) async {
+    final fallbackName = QuranSurahNames.nameFor(target);
+    final switchSeq = _surahSwitchSeq + 1;
+    final syncFuture = _onChangeSurah?.call(target);
+    if (syncFuture != null) {
+      unawaited(
+        syncFuture.then((resolvedName) {
+          if (_disposed ||
+              switchSeq != _surahSwitchSeq ||
+              _surahNumber != target) {
+            return;
+          }
+          final trimmed = resolvedName?.trim() ?? '';
+          if (trimmed.isNotEmpty && trimmed != _surahName) {
+            _surahName = trimmed;
+            _safeNotify();
+          }
+        }).catchError((Object error, StackTrace stackTrace) {
+          debugPrint(
+            'QuranRecitationController: screen surah sync failed: $error',
+          );
+        }),
+      );
+    }
+    await switchSurah(
+      target,
+      surahName: fallbackName,
+      autoPlay: true,
+    );
+  }
+
   Future<void> previousSurah() async {
     if (!canGoPrevious || _disposed) {
       return;
     }
-    final target = _surahNumber - 1;
-    final opId = ++_loadOpId;
-    final resolvedName = await _onChangeSurah?.call(target);
-    if (_disposed || opId != _loadOpId) {
-      return;
-    }
-    final effectiveName =
-        resolvedName != null && resolvedName.trim().isNotEmpty
-            ? resolvedName.trim()
-            : QuranSurahNames.nameFor(target);
-    await switchSurah(
-      target,
-      surahName: effectiveName,
-      autoPlay: true,
-    );
+    await _switchAdjacentSurah(_surahNumber - 1);
   }
 
   Future<void> nextSurah() async {
     if (!canGoNext || _disposed) {
       return;
     }
-    final target = _surahNumber + 1;
-    final opId = ++_loadOpId;
-    final resolvedName = await _onChangeSurah?.call(target);
-    if (_disposed || opId != _loadOpId) {
-      return;
-    }
-    final effectiveName =
-        resolvedName != null && resolvedName.trim().isNotEmpty
-            ? resolvedName.trim()
-            : QuranSurahNames.nameFor(target);
-    await switchSurah(
-      target,
-      surahName: effectiveName,
-      autoPlay: true,
-    );
+    await _switchAdjacentSurah(_surahNumber + 1);
   }
 
   Future<void> switchSurah(
@@ -477,6 +616,7 @@ class QuranRecitationController extends ChangeNotifier {
       return;
     }
     final clamped = newSurahNumber.clamp(1, 114);
+    ++_surahSwitchSeq;
     ++_loadOpId;
     _surahNumber = clamped;
     _surahName = surahName != null && surahName.trim().isNotEmpty
@@ -484,15 +624,42 @@ class QuranRecitationController extends ChangeNotifier {
         : QuranSurahNames.nameFor(clamped);
     _hasLoadedCurrentUrl = false;
     _resumeAfterInterruption = false;
+
+    if (autoPlay) {
+      if (!isSourceEnabled) {
+        _keepForegroundWhileLoading = false;
+        _playback = RecitationPlaybackState.initial.copyWith(
+          status: RecitationPlaybackStatus.error,
+          errorKind: RecitationErrorKind.sourceUnavailable,
+        );
+        _safeNotify();
+        try {
+          await _engine.stop();
+        } catch (_) {
+          // تجاهل أخطاء الإيقاف عند تبديل السورة.
+        }
+        return;
+      }
+      // الانتقال مباشرةً إلى حالة التحميل دون المرور بـ idle لإبقاء خدمة الخلفية فعّالة.
+      _keepForegroundWhileLoading = true;
+      _playback = const RecitationPlaybackState(
+        status: RecitationPlaybackStatus.loading,
+        position: Duration.zero,
+        duration: Duration.zero,
+        errorKind: RecitationErrorKind.none,
+      );
+      _safeNotify();
+      await _loadAndPlayCurrentSurah(stopPrevious: true);
+      return;
+    }
+
+    _keepForegroundWhileLoading = false;
     _playback = RecitationPlaybackState.initial;
     _safeNotify();
     try {
       await _engine.stop();
     } catch (_) {
       // تجاهل أخطاء الإيقاف عند تبديل السورة.
-    }
-    if (autoPlay && !_disposed) {
-      await play();
     }
   }
 
@@ -503,6 +670,7 @@ class QuranRecitationController extends ChangeNotifier {
     }
     _disposed = true;
     ++_loadOpId;
+    ++_surahSwitchSeq;
     _onChangeSurah = null;
     unawaited(_positionSub?.cancel());
     unawaited(_durationSub?.cancel());
