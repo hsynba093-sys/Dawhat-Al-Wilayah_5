@@ -12,6 +12,39 @@ enum RecitationPlaybackStatus {
   error,
 }
 
+/// القرّاء المدعومون في مشغّل التلاوة عبر Quran Foundation.
+enum RecitationReciter {
+  abdulbasit(
+    id: 'abdulbasit',
+    shortName: 'عبد الباسط عبد الصمد (مرتل)',
+  ),
+  minshawi(
+    id: 'minshawi',
+    shortName: 'محمد صديق المنشاوي (مرتل)',
+  );
+
+  const RecitationReciter({
+    required this.id,
+    required this.shortName,
+  });
+
+  final String id;
+  final String shortName;
+
+  static const RecitationReciter defaultReciter = RecitationReciter.abdulbasit;
+
+  /// تحويل آمن بقائمة سماح صارمة؛ يعيد القارئ الافتراضي عند أي قيمة غير معروفة.
+  static RecitationReciter fromId(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    for (final reciter in RecitationReciter.values) {
+      if (reciter.id == normalized) {
+        return reciter;
+      }
+    }
+    return defaultReciter;
+  }
+}
+
 /// تصنيف أخطاء التلاوة لعرض رسائل واضحة ومناسبة للمستخدم.
 enum RecitationErrorKind {
   none,
@@ -265,11 +298,21 @@ abstract class QuranRecitationTrackSource implements QuranRecitationSource {
   Future<RecitationTrack> resolveTrack(int surahNumber);
 }
 
-/// مصدر التلاوة الافتراضي (عبد الباسط عبد الصمد - مرتل) عبر واجهة Quran Foundation.
-class QuranFoundationRecitationSource implements QuranRecitationTrackSource {
+/// واجهة اختيارية لمصادر التلاوة التي تدعم اختيار القارئ مع التوقيتات في طلب واحد.
+abstract class QuranRecitationReciterSource
+    implements QuranRecitationTrackSource {
+  Future<RecitationTrack> resolveTrackForReciter(
+    int surahNumber, {
+    required RecitationReciter reciter,
+  });
+}
+
+/// مصدر التلاوة الافتراضي عبر واجهة Quran Foundation (عبد الباسط / المنشاوي - مرتل).
+class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
   const QuranFoundationRecitationSource({
     this.endpoint = defaultEndpoint,
     this.apiKey = defaultApiKey,
+    this.reciter = RecitationReciter.abdulbasit,
     this.connectionTimeout = const Duration(seconds: 12),
     this.requestTimeout = const Duration(seconds: 15),
     this.httpClientFactory,
@@ -279,21 +322,26 @@ class QuranFoundationRecitationSource implements QuranRecitationTrackSource {
       'https://eywdfcxvjutsxrdihrqo.supabase.co/functions/v1/swift-api';
   static const String defaultApiKey =
       'sb_publishable_TfjAsT-moK9K0Eo-hdG0uQ_8tTrUmKq';
+  static const String sourceName = 'Quran Foundation';
   static const String reciterShortName = 'عبد الباسط عبد الصمد (مرتل)';
   static const String attributionText =
       'عبد الباسط عبد الصمد (مرتل) - المصدر: Quran Foundation';
   static const int maxResponseBytes = 128 * 1024;
 
+  static String attributionFor(RecitationReciter reciter) =>
+      '${reciter.shortName} - المصدر: $sourceName';
+
   final String endpoint;
   final String apiKey;
+  final RecitationReciter reciter;
   final Duration connectionTimeout;
   final Duration requestTimeout;
   final HttpClient Function()? httpClientFactory;
 
   @override
-  RecitationSourceInfo get info => const RecitationSourceInfo(
-        id: 'quran_foundation_abdul_basit_murattal',
-        name: attributionText,
+  RecitationSourceInfo get info => RecitationSourceInfo(
+        id: 'quran_foundation_${reciter.id}_murattal',
+        name: attributionFor(reciter),
         isEnabled: true,
       );
 
@@ -304,7 +352,15 @@ class QuranFoundationRecitationSource implements QuranRecitationTrackSource {
   }
 
   @override
-  Future<RecitationTrack> resolveTrack(int surahNumber) async {
+  Future<RecitationTrack> resolveTrack(int surahNumber) {
+    return resolveTrackForReciter(surahNumber, reciter: reciter);
+  }
+
+  @override
+  Future<RecitationTrack> resolveTrackForReciter(
+    int surahNumber, {
+    required RecitationReciter reciter,
+  }) async {
     if (surahNumber < 1 || surahNumber > 114) {
       throw const RecitationException(
         RecitationErrorKind.sourceUnavailable,
@@ -328,8 +384,9 @@ class QuranFoundationRecitationSource implements QuranRecitationTrackSource {
           await client.postUrl(Uri.parse(validEndpoint)).timeout(requestTimeout);
       request.headers.set('apikey', apiKey);
       request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
-      final bodyBytes = utf8.encode(jsonEncode(<String, int>{
+      final bodyBytes = utf8.encode(jsonEncode(<String, Object>{
         'chapter': surahNumber,
+        'reciter': reciter.id,
       }));
       request.contentLength = bodyBytes.length;
       request.add(bodyBytes);

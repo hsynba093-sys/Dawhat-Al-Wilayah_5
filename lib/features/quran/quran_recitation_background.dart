@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../notifications/prayer_notification_service.dart';
 import 'audioplayers_engine.dart';
@@ -20,6 +21,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
 
   final QuranRecitationController controller;
   int? _lastMediaSurah;
+  RecitationReciter? _lastMediaReciter;
   String? _lastMediaTitle;
   Duration? _lastMediaDuration;
   AudioProcessingState? _lastProcessingState;
@@ -33,6 +35,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _syncFromController() {
     final surahNum = controller.surahNumber;
+    final reciter = controller.reciter;
     final rawName = controller.surahName.trim();
     final displaySurahName = QuranService.normalizeDisplaySurahName(
       surahNum,
@@ -43,20 +46,23 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
     final duration = state.duration > Duration.zero ? state.duration : null;
 
     final mediaChanged = _lastMediaSurah != surahNum ||
+        _lastMediaReciter != reciter ||
         _lastMediaTitle != title ||
         _lastMediaDuration != duration;
     if (mediaChanged) {
       _lastMediaSurah = surahNum;
+      _lastMediaReciter = reciter;
       _lastMediaTitle = title;
       _lastMediaDuration = duration;
       mediaItem.add(
         MediaItem(
-          id: 'surah_$surahNum',
+          id: 'surah_${reciter.id}_$surahNum',
           title: title,
           displayTitle: title,
-          artist: QuranFoundationRecitationSource.reciterShortName,
-          displaySubtitle: QuranFoundationRecitationSource.reciterShortName,
-          album: 'القرآن الكريم',
+          artist: reciter.shortName,
+          displaySubtitle: reciter.shortName,
+          album:
+              'القرآن الكريم • ${QuranFoundationRecitationSource.sourceName}',
           duration: duration,
         ),
       );
@@ -198,6 +204,30 @@ class QuranRecitationService {
 
   static const String notificationChannelId = 'com.dawhatalwilayah.recitation';
   static const String notificationIconResource = 'drawable/ic_stat_recitation';
+  static const String reciterPrefsKey = 'quran_recitation_reciter';
+
+  static Future<RecitationReciter> loadSavedReciter() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return RecitationReciter.fromId(prefs.getString(reciterPrefsKey));
+    } catch (error, stackTrace) {
+      debugPrint(
+        'QuranRecitationService: loadSavedReciter failed: $error\n$stackTrace',
+      );
+      return RecitationReciter.defaultReciter;
+    }
+  }
+
+  static Future<void> saveReciter(RecitationReciter reciter) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(reciterPrefsKey, reciter.id);
+    } catch (error, stackTrace) {
+      debugPrint(
+        'QuranRecitationService: saveReciter failed: $error\n$stackTrace',
+      );
+    }
+  }
 
   QuranRecitationController? _controller;
   QuranRecitationAudioHandler? _handler;
@@ -325,9 +355,12 @@ class QuranRecitationService {
     required int initialSurahNumber,
     required String initialSurahName,
   }) async {
+    final savedReciter = await loadSavedReciter();
     final controller = QuranRecitationController(
       surahNumber: initialSurahNumber,
       surahName: initialSurahName,
+      initialReciter: savedReciter,
+      onReciterChanged: saveReciter,
       source: const QuranFoundationRecitationSource(),
       engine: AudioplayersQuranEngine(),
       maxTransientRetries: 2,

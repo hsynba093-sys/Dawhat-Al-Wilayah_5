@@ -428,6 +428,9 @@ abstract class AppStrings {
   String get quranRecitationErrorNetwork;
   String get quranRecitationErrorInvalidUrl;
   String get quranRecitationErrorUnknown;
+  String get quranRecitationReciterLabel;
+  String get quranRecitationReciterAbdulBasit;
+  String get quranRecitationReciterMinshawi;
 }
 
 class AppLocalizations {

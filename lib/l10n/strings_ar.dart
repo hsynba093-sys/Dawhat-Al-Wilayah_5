@@ -1162,7 +1162,7 @@ class StringsAr implements AppStrings {
 
   @override
   String get aboutRecitationAttribution =>
-      'التلاوة: عبد الباسط عبد الصمد (مرتل) - المصدر: Quran Foundation';
+      'التلاوة: محمد صديق المنشاوي (مرتل)، عبد الباسط عبد الصمد (مرتل) - المصدر: Quran Foundation';
 
   @override
   String get quranRecitationTitle => 'التلاوة الصوتية';
@@ -1207,4 +1207,13 @@ class StringsAr implements AppStrings {
   @override
   String get quranRecitationErrorUnknown =>
       'تعذّر تشغيل التلاوة حالياً. حاول مرة أخرى.';
+
+  @override
+  String get quranRecitationReciterLabel => 'القارئ';
+
+  @override
+  String get quranRecitationReciterAbdulBasit => 'عبد الباسط';
+
+  @override
+  String get quranRecitationReciterMinshawi => 'المنشاوي';
 }
