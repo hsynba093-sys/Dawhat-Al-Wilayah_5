@@ -34,17 +34,41 @@ enum RecitationReciter {
     id: 'mustafa_ismail',
     shortName: 'مصطفى إسماعيل',
     sourceName: QuranFoundationRecitationSource.mp3QuranSourceName,
+  ),
+  parhizgar(
+    id: 'parhizgar',
+    shortName: 'شهريار برهيزكار',
+    sourceName: QuranFoundationRecitationSource.everyAyahSourceName,
+    everyAyahFolder: 'Parhizgar_48kbps',
+    // تم التحقق من ملفات Parhizgar_48kbps على everyayah.com:
+    // ملفات SSS000.mp3 غير موجودة (404)، وبداية السور SSS001.mp3 أطول لتضمّن البسملة فلا تُضاف 001001.mp3.
+    hasSeparateBasmalaFile: false,
+  ),
+  karimMansoori(
+    id: 'karim_mansoori',
+    shortName: 'كريم منصوري',
+    sourceName: QuranFoundationRecitationSource.everyAyahSourceName,
+    everyAyahFolder: 'Karim_Mansoori_40kbps',
+    // تم التحقق من ملفات Karim_Mansoori_40kbps على everyayah.com:
+    // ملفات SSS000.mp3 متوفرة (200) لجميع السور 2..114 عدا التوبة (9) والفاتحة (1).
+    hasSeparateBasmalaFile: true,
   );
 
   const RecitationReciter({
     required this.id,
     required this.shortName,
     required this.sourceName,
+    this.everyAyahFolder,
+    this.hasSeparateBasmalaFile = false,
   });
 
   final String id;
   final String shortName;
   final String sourceName;
+  final String? everyAyahFolder;
+  final bool hasSeparateBasmalaFile;
+
+  bool get isAyahByAyah => everyAyahFolder != null;
 
   static const RecitationReciter defaultReciter = RecitationReciter.abdulbasit;
 
@@ -204,6 +228,96 @@ class RecitationTrack {
   final String? sourceName;
 
   bool get hasTimestamps => timestamps.isNotEmpty;
+}
+
+/// عنصر واحد في قائمة تشغيل آية بآية (`ayahNumber == 0` يعني بسملة مستقلة بدون تظليل آية).
+class RecitationQueueItem {
+  const RecitationQueueItem({
+    required this.surahNumber,
+    required this.ayahNumber,
+    required this.audioUrl,
+  });
+
+  final int surahNumber;
+  final int ayahNumber;
+  final String audioUrl;
+
+  bool get isBasmala => ayahNumber == 0;
+  String? get refKey => ayahNumber >= 1 ? '$surahNumber:$ayahNumber' : null;
+}
+
+/// يبني رابط ملف صوتي من EveryAyah.com بصيغة `https://everyayah.com/data/<folder>/SSSAAA.mp3`.
+String? buildEveryAyahUrl({
+  required String folder,
+  required int surahNumber,
+  required int ayahNumber,
+}) {
+  final trimmedFolder = folder.trim();
+  if (trimmedFolder.isEmpty ||
+      !RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(trimmedFolder) ||
+      surahNumber < 1 ||
+      surahNumber > 114 ||
+      ayahNumber < 0 ||
+      ayahNumber > 999) {
+    return null;
+  }
+  final sss = surahNumber.toString().padLeft(3, '0');
+  final aaa = ayahNumber.toString().padLeft(3, '0');
+  return validateHttpsAudioUrl(
+    'https://everyayah.com/data/$trimmedFolder/$sss$aaa.mp3',
+  );
+}
+
+/// يبني قائمة تشغيل آيات سورة كاملة من EveryAyah.com دون تكرار البسملة أو حذفها.
+/// - الفاتحة (1): الآية الأولى `001001.mp3` هي البسملة نفسها.
+/// - التوبة (9): لا توجد بسملة.
+/// - بقية السور: يُضاف `SSS000.mp3` فقط إذا كان للقارئ ملف بسملة مستقل.
+List<RecitationQueueItem> buildEveryAyahQueue({
+  required RecitationReciter reciter,
+  required int surahNumber,
+  required int ayahCount,
+}) {
+  final folder = reciter.everyAyahFolder;
+  if (folder == null || surahNumber < 1 || surahNumber > 114 || ayahCount < 1) {
+    return const <RecitationQueueItem>[];
+  }
+  final items = <RecitationQueueItem>[];
+  final shouldPrependBasmala = reciter.hasSeparateBasmalaFile &&
+      surahNumber != 1 &&
+      surahNumber != 9;
+  if (shouldPrependBasmala) {
+    final basmalaUrl = buildEveryAyahUrl(
+      folder: folder,
+      surahNumber: surahNumber,
+      ayahNumber: 0,
+    );
+    if (basmalaUrl != null) {
+      items.add(
+        RecitationQueueItem(
+          surahNumber: surahNumber,
+          ayahNumber: 0,
+          audioUrl: basmalaUrl,
+        ),
+      );
+    }
+  }
+  for (var ayah = 1; ayah <= ayahCount; ayah++) {
+    final url = buildEveryAyahUrl(
+      folder: folder,
+      surahNumber: surahNumber,
+      ayahNumber: ayah,
+    );
+    if (url != null) {
+      items.add(
+        RecitationQueueItem(
+          surahNumber: surahNumber,
+          ayahNumber: ayah,
+          audioUrl: url,
+        ),
+      );
+    }
+  }
+  return List<RecitationQueueItem>.unmodifiable(items);
 }
 
 final RegExp _verseKeyPattern = RegExp(r'^(\d{1,3}):(\d{1,3})$');
@@ -382,6 +496,7 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
       'sb_publishable_TfjAsT-moK9K0Eo-hdG0uQ_8tTrUmKq';
   static const String sourceName = 'Quran Foundation';
   static const String mp3QuranSourceName = 'MP3Quran';
+  static const String everyAyahSourceName = 'EveryAyah.com';
   static const String reciterShortName = 'عبد الباسط عبد الصمد (مرتل)';
   static const String attributionText =
       'عبد الباسط عبد الصمد (مرتل) - المصدر: Quran Foundation';
@@ -600,6 +715,11 @@ abstract class QuranAudioEngine {
   Stream<Duration> get onDurationChanged;
   Stream<void> get onComplete;
   Future<void> dispose();
+}
+
+/// واجهة اختيارية لمحركات الصوت التي تدعم تجهيز الملف التالي مسبقاً لتقليل الفجوة بين الآيات.
+abstract class PreloadableQuranAudioEngine implements QuranAudioEngine {
+  Future<void> preloadUrl(String httpsUrl);
 }
 
 /// محرّك صامت افتراضي للاستخدام في الاختبارات عند عدم تمرير محرّك فعلي.

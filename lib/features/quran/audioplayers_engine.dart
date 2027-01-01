@@ -6,10 +6,11 @@ import 'quran_recitation_contracts.dart';
 
 /// تنفيذ محرّك الصوت باستخدام حزمة audioplayers (تشغيل عبر الإنترنت فقط).
 /// يترك إدارة التركيز الصوتي لحزمة audio_session حتى لا يتعارضا.
-class AudioplayersQuranEngine implements QuranAudioEngine {
+/// يدعم تجهيز الملف التالي مسبقاً عبر مشغّل احتياطي يُنشأ عند الحاجة فقط لتقليل الفجوة بين الآيات.
+class AudioplayersQuranEngine implements PreloadableQuranAudioEngine {
   AudioplayersQuranEngine({AudioPlayer? player})
       : _player = player ?? AudioPlayer() {
-    _playerDurationSub = _player.onDurationChanged.listen(_emitDuration);
+    _bindActivePlayer(_player);
   }
 
   static final AudioContext _audioContext = AudioContext(
@@ -29,21 +30,47 @@ class AudioplayersQuranEngine implements QuranAudioEngine {
     ),
   );
 
-  final AudioPlayer _player;
+  AudioPlayer _player;
+  AudioPlayer? _standbyPlayer;
+  String? _preloadedUrl;
+  final Set<AudioPlayer> _configuredPlayers = <AudioPlayer>{};
+  final StreamController<Duration> _positionController =
+      StreamController<Duration>.broadcast();
   final StreamController<Duration> _durationController =
       StreamController<Duration>.broadcast();
-  StreamSubscription<Duration>? _playerDurationSub;
-  bool _contextConfigured = false;
+  final StreamController<void> _completeController =
+      StreamController<void>.broadcast();
+  StreamSubscription<Duration>? _activePositionSub;
+  StreamSubscription<Duration>? _activeDurationSub;
+  StreamSubscription<void>? _activeCompleteSub;
+  double _volume = 1.0;
   bool _disposed = false;
 
   @override
-  Stream<Duration> get onPositionChanged => _player.onPositionChanged;
+  Stream<Duration> get onPositionChanged => _positionController.stream;
 
   @override
   Stream<Duration> get onDurationChanged => _durationController.stream;
 
   @override
-  Stream<void> get onComplete => _player.onPlayerComplete;
+  Stream<void> get onComplete => _completeController.stream;
+
+  void _bindActivePlayer(AudioPlayer player) {
+    unawaited(_activePositionSub?.cancel());
+    unawaited(_activeDurationSub?.cancel());
+    unawaited(_activeCompleteSub?.cancel());
+    _activePositionSub = player.onPositionChanged.listen((pos) {
+      if (!_disposed && !_positionController.isClosed) {
+        _positionController.add(pos);
+      }
+    });
+    _activeDurationSub = player.onDurationChanged.listen(_emitDuration);
+    _activeCompleteSub = player.onPlayerComplete.listen((_) {
+      if (!_disposed && !_completeController.isClosed) {
+        _completeController.add(null);
+      }
+    });
+  }
 
   void _emitDuration(Duration duration) {
     if (_disposed || _durationController.isClosed) {
@@ -68,15 +95,40 @@ class AudioplayersQuranEngine implements QuranAudioEngine {
     }
   }
 
-  Future<void> _ensureContext() async {
-    if (_contextConfigured || _disposed) {
+  Future<void> _ensureContext(AudioPlayer player) async {
+    if (_configuredPlayers.contains(player) || _disposed) {
       return;
     }
-    _contextConfigured = true;
+    _configuredPlayers.add(player);
     try {
-      await _player.setAudioContext(_audioContext);
+      await player.setAudioContext(_audioContext);
     } catch (_) {
       // تجاهل الأخطاء على المنصات التي لا تدعم ضبط سياق الصوت.
+    }
+  }
+
+  @override
+  Future<void> preloadUrl(String httpsUrl) async {
+    if (_disposed) {
+      return;
+    }
+    final validated = validateHttpsAudioUrl(httpsUrl);
+    if (validated == null || _preloadedUrl == validated) {
+      return;
+    }
+    final standby = _standbyPlayer ?? AudioPlayer();
+    _standbyPlayer = standby;
+    try {
+      await _ensureContext(standby);
+      await standby.setReleaseMode(ReleaseMode.stop);
+      await standby.setSourceUrl(validated);
+      if (_disposed) {
+        return;
+      }
+      _preloadedUrl = validated;
+    } catch (_) {
+      _preloadedUrl = null;
+      // التجهيز المسبق تحسين اختياري؛ عند الفشل سيُحمَّل الرابط بالمسار الاعتيادي مع إعادة المحاولة.
     }
   }
 
@@ -92,7 +144,27 @@ class AudioplayersQuranEngine implements QuranAudioEngine {
         'Rejected non-HTTPS or invalid audio URL',
       );
     }
-    await _ensureContext();
+
+    final standby = _standbyPlayer;
+    if (standby != null && _preloadedUrl == validated) {
+      final previous = _player;
+      _player = standby;
+      _standbyPlayer = previous;
+      _preloadedUrl = null;
+      _bindActivePlayer(_player);
+      try {
+        await previous.stop();
+      } catch (_) {
+        // تجاهل أخطاء إيقاف المشغّل السابق أثناء التبديل السلس.
+      }
+      await _player.setVolume(_volume);
+      await _player.resume();
+      await _publishCurrentDuration();
+      return;
+    }
+
+    await _ensureContext(_player);
+    await _player.setVolume(_volume);
     await _player.play(UrlSource(validated));
     await _publishCurrentDuration();
   }
@@ -102,7 +174,7 @@ class AudioplayersQuranEngine implements QuranAudioEngine {
     if (_disposed) {
       return;
     }
-    await _ensureContext();
+    await _ensureContext(_player);
     await _player.resume();
     await _publishCurrentDuration();
   }
@@ -120,7 +192,16 @@ class AudioplayersQuranEngine implements QuranAudioEngine {
     if (_disposed) {
       return;
     }
+    _preloadedUrl = null;
     await _player.stop();
+    final standby = _standbyPlayer;
+    if (standby != null) {
+      try {
+        await standby.stop();
+      } catch (_) {
+        // تجاهل أخطاء إيقاف المشغّل الاحتياطي.
+      }
+    }
   }
 
   @override
@@ -136,7 +217,8 @@ class AudioplayersQuranEngine implements QuranAudioEngine {
     if (_disposed) {
       return;
     }
-    await _player.setVolume(volume.clamp(0.0, 1.0));
+    _volume = volume.clamp(0.0, 1.0);
+    await _player.setVolume(_volume);
   }
 
   @override
@@ -145,20 +227,38 @@ class AudioplayersQuranEngine implements QuranAudioEngine {
       return;
     }
     _disposed = true;
-    await _playerDurationSub?.cancel();
-    _playerDurationSub = null;
+    _preloadedUrl = null;
+    await _activePositionSub?.cancel();
+    _activePositionSub = null;
+    await _activeDurationSub?.cancel();
+    _activeDurationSub = null;
+    await _activeCompleteSub?.cancel();
+    _activeCompleteSub = null;
+    if (!_positionController.isClosed) {
+      await _positionController.close();
+    }
     if (!_durationController.isClosed) {
       await _durationController.close();
     }
-    try {
-      await _player.stop();
-    } catch (_) {
-      // تجاهل أخطاء الإيقاف أثناء التخلص من المشغّل.
+    if (!_completeController.isClosed) {
+      await _completeController.close();
     }
-    try {
-      await _player.dispose();
-    } catch (_) {
-      // تجاهل أخطاء التحرير أثناء إغلاق الشاشة.
+    final players = <AudioPlayer>[
+      _player,
+      if (_standbyPlayer != null) _standbyPlayer!,
+    ];
+    _standbyPlayer = null;
+    for (final p in players) {
+      try {
+        await p.stop();
+      } catch (_) {
+        // تجاهل أخطاء الإيقاف أثناء التخلص من المشغّل.
+      }
+      try {
+        await p.dispose();
+      } catch (_) {
+        // تجاهل أخطاء التحرير أثناء إغلاق الشاشة.
+      }
     }
   }
 }

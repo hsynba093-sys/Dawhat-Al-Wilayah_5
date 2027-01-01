@@ -864,6 +864,20 @@ void main() {
         find.textContaining(QuranFoundationRecitationSource.mp3QuranSourceName),
         findsOneWidget,
       );
+      expect(
+        find.textContaining(RecitationReciter.parhizgar.shortName),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(RecitationReciter.karimMansoori.shortName),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          QuranFoundationRecitationSource.everyAyahSourceName,
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('0.2.0+51'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -1539,13 +1553,36 @@ void main() {
         RecitationReciter.abdulbasit.sourceName,
         QuranFoundationRecitationSource.sourceName,
       );
+      expect(
+        RecitationReciter.fromId('parhizgar'),
+        RecitationReciter.parhizgar,
+      );
+      expect(
+        RecitationReciter.fromId('  KARIM_MANSOORI  '),
+        RecitationReciter.karimMansoori,
+      );
+      expect(RecitationReciter.parhizgar.shortName, 'شهريار برهيزكار');
+      expect(RecitationReciter.parhizgar.everyAyahFolder, 'Parhizgar_48kbps');
+      expect(RecitationReciter.karimMansoori.shortName, 'كريم منصوري');
+      expect(
+        RecitationReciter.karimMansoori.everyAyahFolder,
+        'Karim_Mansoori_40kbps',
+      );
+      expect(
+        RecitationReciter.parhizgar.sourceName,
+        QuranFoundationRecitationSource.everyAyahSourceName,
+      );
+      expect(
+        RecitationReciter.karimMansoori.sourceName,
+        QuranFoundationRecitationSource.everyAyahSourceName,
+      );
       expect(RecitationReciter.fromId(null), RecitationReciter.abdulbasit);
       expect(RecitationReciter.fromId(''), RecitationReciter.abdulbasit);
       expect(
         RecitationReciter.fromId('unknown_reciter'),
         RecitationReciter.abdulbasit,
       );
-      expect(RecitationReciter.values.length, 4);
+      expect(RecitationReciter.values.length, 6);
     });
 
     test('sanitizeRecitationSource يتحقق من حقل المصدر بأمان ويعود للافتراضي',
@@ -2238,40 +2275,38 @@ void main() {
       await tester.tap(pickerButton);
       await tester.pumpAndSettle();
 
-      // جميع القراء في القائمة الموحدة ظاهرون مع مصدر كل قارئ الصحيح.
+      // جميع القراء في القائمة الموحدة ظاهرون مع مصدر كل قارئ الصحيح (مع التمرير للقائمة).
+      final listFinder = find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      );
       for (final reciter in RecitationReciter.values) {
+        final optionFinder =
+            find.byKey(ValueKey<String>('reciter_option_${reciter.id}'));
+        await tester.scrollUntilVisible(
+          optionFinder,
+          80,
+          scrollable: listFinder.first,
+        );
+        expect(optionFinder, findsOneWidget);
         expect(
-          find.byKey(ValueKey<String>('reciter_option_${reciter.id}')),
+          find.descendant(
+            of: optionFinder,
+            matching: find.text(reciter.sourceName),
+          ),
           findsOneWidget,
         );
       }
-      expect(
-        find.text(QuranFoundationRecitationSource.sourceName),
-        findsNWidgets(
-          RecitationReciter.values
-              .where(
-                (r) =>
-                    r.sourceName == QuranFoundationRecitationSource.sourceName,
-              )
-              .length,
-        ),
+      final mujawwadFinder =
+          find.byKey(const ValueKey<String>('reciter_option_abdulbasit_mujawwad'));
+      await tester.scrollUntilVisible(
+        mujawwadFinder,
+        -80,
+        scrollable: listFinder.first,
       );
-      expect(
-        find.text(QuranFoundationRecitationSource.mp3QuranSourceName),
-        findsNWidgets(
-          RecitationReciter.values
-              .where(
-                (r) =>
-                    r.sourceName ==
-                    QuranFoundationRecitationSource.mp3QuranSourceName,
-              )
-              .length,
-        ),
-      );
+      await tester.pumpAndSettle();
 
-      await tester.tap(
-        find.byKey(const ValueKey<String>('reciter_option_abdulbasit_mujawwad')),
-      );
+      await tester.tap(mujawwadFinder);
       await tester.pumpAndSettle();
 
       expect(controller.reciter, RecitationReciter.abdulbasitMujawwad);
@@ -2290,9 +2325,18 @@ void main() {
 
       await tester.tap(pickerButton);
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey<String>('reciter_option_minshawi')),
+      final minshawiFinder =
+          find.byKey(const ValueKey<String>('reciter_option_minshawi'));
+      final secondListFinder = find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
       );
+      await tester.scrollUntilVisible(
+        minshawiFinder,
+        80,
+        scrollable: secondListFinder.first,
+      );
+      await tester.tap(minshawiFinder);
       await tester.pumpAndSettle();
 
       expect(controller.reciter, RecitationReciter.minshawi);
@@ -2311,12 +2355,18 @@ void main() {
 
       await tester.tap(pickerButton);
       await tester.pumpAndSettle();
-      await tester.ensureVisible(
-        find.byKey(const ValueKey<String>('reciter_option_mustafa_ismail')),
+      final mustafaFinder =
+          find.byKey(const ValueKey<String>('reciter_option_mustafa_ismail'));
+      final thirdListFinder = find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
       );
-      await tester.tap(
-        find.byKey(const ValueKey<String>('reciter_option_mustafa_ismail')),
+      await tester.scrollUntilVisible(
+        mustafaFinder,
+        80,
+        scrollable: thirdListFinder.first,
       );
+      await tester.tap(mustafaFinder);
       await tester.pumpAndSettle();
 
       expect(controller.reciter, RecitationReciter.mustafaIsmail);
@@ -2335,4 +2385,378 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('EveryAyah ayah-by-ayah recitation', () {
+    test('أعداد آيات السور مطابقة للمصحف (114 سورة ومجموع 6236 آية)', () {
+      expect(QuranSurahNames.ayahCounts.length, 114);
+      final total = QuranSurahNames.ayahCounts.fold<int>(0, (a, b) => a + b);
+      expect(total, 6236);
+      expect(QuranSurahNames.ayahCountFor(1), 7);
+      expect(QuranSurahNames.ayahCountFor(2), 286);
+      expect(QuranSurahNames.ayahCountFor(9), 129);
+      expect(QuranSurahNames.ayahCountFor(112), 4);
+      expect(QuranSurahNames.ayahCountFor(114), 6);
+      expect(QuranSurahNames.ayahCountFor(0), 0);
+      expect(QuranSurahNames.ayahCountFor(115), 0);
+    });
+
+    test('buildEveryAyahUrl يبني روابط SSSAAA.mp3 ويرفض المسارات غير الآمنة', () {
+      expect(
+        buildEveryAyahUrl(
+          folder: 'Parhizgar_48kbps',
+          surahNumber: 2,
+          ayahNumber: 15,
+        ),
+        'https://everyayah.com/data/Parhizgar_48kbps/002015.mp3',
+      );
+      expect(
+        buildEveryAyahUrl(
+          folder: 'Karim_Mansoori_40kbps',
+          surahNumber: 112,
+          ayahNumber: 0,
+        ),
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/112000.mp3',
+      );
+      expect(
+        buildEveryAyahUrl(
+          folder: '../bad',
+          surahNumber: 1,
+          ayahNumber: 1,
+        ),
+        isNull,
+      );
+      expect(
+        buildEveryAyahUrl(
+          folder: 'Parhizgar_48kbps',
+          surahNumber: 115,
+          ayahNumber: 1,
+        ),
+        isNull,
+      );
+      expect(
+        buildEveryAyahUrl(
+          folder: 'Parhizgar_48kbps',
+          surahNumber: 1,
+          ayahNumber: 1000,
+        ),
+        isNull,
+      );
+    });
+
+    test('buildEveryAyahQueue يطبّق قواعد البسملة بدقة للفاتحة والتوبة وبقية السور',
+        () {
+      // شهريار برهيزكار: لا يملك SSS000.mp3 وبداية السور تضم البسملة فلا تُضاف 001001.
+      final pFatihah = buildEveryAyahQueue(
+        reciter: RecitationReciter.parhizgar,
+        surahNumber: 1,
+        ayahCount: 7,
+      );
+      expect(pFatihah.length, 7);
+      expect(
+        pFatihah.first.audioUrl,
+        'https://everyayah.com/data/Parhizgar_48kbps/001001.mp3',
+      );
+      expect(pFatihah.first.refKey, '1:1');
+
+      final pTawbah = buildEveryAyahQueue(
+        reciter: RecitationReciter.parhizgar,
+        surahNumber: 9,
+        ayahCount: 129,
+      );
+      expect(pTawbah.length, 129);
+      expect(
+        pTawbah.first.audioUrl,
+        'https://everyayah.com/data/Parhizgar_48kbps/009001.mp3',
+      );
+
+      final pIkhlas = buildEveryAyahQueue(
+        reciter: RecitationReciter.parhizgar,
+        surahNumber: 112,
+        ayahCount: 4,
+      );
+      expect(pIkhlas.length, 4);
+      expect(
+        pIkhlas.map((e) => e.audioUrl).toList(),
+        const <String>[
+          'https://everyayah.com/data/Parhizgar_48kbps/112001.mp3',
+          'https://everyayah.com/data/Parhizgar_48kbps/112002.mp3',
+          'https://everyayah.com/data/Parhizgar_48kbps/112003.mp3',
+          'https://everyayah.com/data/Parhizgar_48kbps/112004.mp3',
+        ],
+      );
+
+      // كريم منصوري: يملك SSS000.mp3 لكل السور عدا الفاتحة (1) والتوبة (9).
+      final kFatihah = buildEveryAyahQueue(
+        reciter: RecitationReciter.karimMansoori,
+        surahNumber: 1,
+        ayahCount: 7,
+      );
+      expect(kFatihah.length, 7);
+      expect(
+        kFatihah.first.audioUrl,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/001001.mp3',
+      );
+      expect(kFatihah.first.isBasmala, isFalse);
+
+      final kTawbah = buildEveryAyahQueue(
+        reciter: RecitationReciter.karimMansoori,
+        surahNumber: 9,
+        ayahCount: 129,
+      );
+      expect(kTawbah.length, 129);
+      expect(
+        kTawbah.first.audioUrl,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/009001.mp3',
+      );
+
+      final kIkhlas = buildEveryAyahQueue(
+        reciter: RecitationReciter.karimMansoori,
+        surahNumber: 112,
+        ayahCount: 4,
+      );
+      expect(kIkhlas.length, 5);
+      expect(kIkhlas.first.isBasmala, isTrue);
+      expect(kIkhlas.first.refKey, isNull);
+      expect(
+        kIkhlas.first.audioUrl,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/112000.mp3',
+      );
+      expect(kIkhlas[1].refKey, '112:1');
+      expect(
+        kIkhlas.last.audioUrl,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/112004.mp3',
+      );
+    });
+
+    test('تشغيل متتابع دون swift-api مع تجهيز الآية التالية والتظليل والخلفية',
+        () async {
+      final source = _FakeReciterTrackSource(
+        (surah, reciter) async => throw StateError('swift-api must not be called'),
+      );
+      final engine = _PreloadableFakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 112,
+        surahName: 'الإخلاص',
+        initialReciter: RecitationReciter.karimMansoori,
+        source: source,
+        engine: engine,
+        autoAdvance: true,
+      );
+      final handler = QuranRecitationAudioHandler(controller);
+      addTearDown(() {
+        handler.detach();
+        controller.dispose();
+      });
+
+      expect(handler.mediaItem.value?.artist, 'كريم منصوري');
+      expect(handler.mediaItem.value?.album, contains('EveryAyah.com'));
+
+      await controller.play();
+      await Future<void>.delayed(Duration.zero);
+
+      // يبدأ بالبسملة 112000.mp3 دون تظليل آية، ويجهّز 112001.mp3 مسبقاً.
+      expect(source.resolveCalls, 0);
+      expect(
+        engine.lastPlayedUrl,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/112000.mp3',
+      );
+      expect(controller.activeAyahRef, isNull);
+      expect(
+        engine.preloadedUrls.last,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/112001.mp3',
+      );
+
+      // الانتقال للآية 1.
+      engine.emitComplete();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        engine.lastPlayedUrl,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/112001.mp3',
+      );
+      expect(controller.activeAyahRef, '112:1');
+      expect(
+        engine.preloadedUrls.last,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/112002.mp3',
+      );
+
+      // أثناء الخلفية يستمر الصوت بالتقدم ويتوقف التحديث البصري حتى العودة.
+      controller.setVisualTrackingEnabled(false);
+      engine.emitComplete();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        engine.lastPlayedUrl,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/112002.mp3',
+      );
+      expect(controller.activeAyahRef, '112:1');
+
+      // العودة للواجهة تزامن التظليل فوراً على الآية الحالية.
+      controller.setVisualTrackingEnabled(true);
+      expect(controller.activeAyahRef, '112:2');
+
+      // إكمال الآية 3 ثم 4 يجهز أول ملف من السورة التالية (113000.mp3).
+      engine.emitComplete();
+      await Future<void>.delayed(Duration.zero);
+      engine.emitComplete();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, '112:4');
+      expect(
+        engine.preloadedUrls.last,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/113000.mp3',
+      );
+
+      // بعد آخر آية ينتقل تلقائياً للسورة 113 دون استدعاء stop() (للحفاظ على التجهيز المسبق).
+      final stopsBeforeAdvance = engine.stopCalls;
+      engine.emitComplete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.surahNumber, 113);
+      expect(engine.stopCalls, stopsBeforeAdvance);
+      expect(
+        engine.lastPlayedUrl,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/113000.mp3',
+      );
+      expect(source.resolveCalls, 0);
+
+      // زرا التالي/السابق يبقيان للسور.
+      await handler.skipToPrevious();
+      expect(controller.surahNumber, 112);
+      await handler.skipToNext();
+      expect(controller.surahNumber, 113);
+    });
+
+    test('يعيد المحاولة بشكل محدود للآية المتعثرة ويكمل من نفس الآية عند retry',
+        () async {
+      final engine = _PreloadableFakeAudioEngine();
+      final source = _FakeReciterTrackSource(
+        (surah, reciter) async => throw StateError('swift-api must not be called'),
+      );
+      var failCount = 0;
+      engine.failPlayIf = (url) {
+        if (url.endsWith('/112002.mp3') && failCount < 3) {
+          failCount++;
+          return const RecitationException(
+            RecitationErrorKind.networkUnavailable,
+          );
+        }
+        return null;
+      };
+
+      final controller = QuranRecitationController(
+        surahNumber: 112,
+        surahName: 'الإخلاص',
+        initialReciter: RecitationReciter.parhizgar,
+        source: source,
+        engine: engine,
+        autoAdvance: false,
+        maxTransientRetries: 1,
+        retryBaseDelay: Duration.zero,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.play();
+      expect(controller.activeAyahRef, '112:1');
+
+      // الآية 2 تفشل في المحاولة الأصلية + إعادة المحاولة المحدودة (مجموع 2).
+      engine.emitComplete();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.playback.status, RecitationPlaybackStatus.error);
+      expect(failCount, 2);
+
+      // retry تعيد تشغيل نفس الآية 2 (تفشل ثالثة ثم تنجح في المحاولة الرابعة).
+      await controller.retry();
+      expect(controller.playback.status, RecitationPlaybackStatus.playing);
+      expect(controller.activeAyahRef, '112:2');
+      expect(
+        engine.lastPlayedUrl,
+        'https://everyayah.com/data/Parhizgar_48kbps/112002.mp3',
+      );
+      expect(source.resolveCalls, 0);
+    });
+
+    test('التبديل من قارئ سورة كاملة إلى قارئي EveryAyah يبدأ من نفس الآية',
+        () async {
+      final source = _FakeReciterTrackSource(
+        (surah, reciter) async => RecitationTrack(
+          audioUrl: 'https://audio.example.com/${reciter.id}/$surah.mp3',
+          timestamps: const <AyahTimestamp>[
+            AyahTimestamp(
+              surahNumber: 112,
+              ayahNumber: 1,
+              timestampFromMs: 1000,
+              timestampToMs: 4000,
+            ),
+            AyahTimestamp(
+              surahNumber: 112,
+              ayahNumber: 2,
+              timestampFromMs: 4000,
+              timestampToMs: 8000,
+            ),
+          ],
+          sourceName: reciter.sourceName,
+        ),
+      );
+      final engine = _PreloadableFakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 112,
+        surahName: 'الإخلاص',
+        source: source,
+        engine: engine,
+        autoAdvance: false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.play();
+      engine.emitPosition(const Duration(milliseconds: 5000));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, '112:2');
+
+      // التبديل إلى كريم منصوري يقفز مباشرة إلى 112002.mp3 (يتخطى البسملة).
+      await controller.selectReciter(RecitationReciter.karimMansoori);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        engine.lastPlayedUrl,
+        'https://everyayah.com/data/Karim_Mansoori_40kbps/112002.mp3',
+      );
+      expect(controller.activeAyahRef, '112:2');
+      expect(controller.sourceAttribution, 'كريم منصوري - المصدر: EveryAyah.com');
+
+      // التبديل إلى برهيزكار يقفز مباشرة إلى 112002.mp3.
+      await controller.selectReciter(RecitationReciter.parhizgar);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        engine.lastPlayedUrl,
+        'https://everyayah.com/data/Parhizgar_48kbps/112002.mp3',
+      );
+      expect(controller.activeAyahRef, '112:2');
+      expect(
+        controller.sourceAttribution,
+        'شهريار برهيزكار - المصدر: EveryAyah.com',
+      );
+    });
+  });
+}
+
+class _PreloadableFakeAudioEngine extends _FakeAudioEngine
+    implements PreloadableQuranAudioEngine {
+  final List<String> preloadedUrls = <String>[];
+  Object? Function(String url)? failPlayIf;
+
+  @override
+  Future<void> preloadUrl(String httpsUrl) async {
+    final validated = validateHttpsAudioUrl(httpsUrl);
+    if (validated != null) {
+      preloadedUrls.add(validated);
+    }
+  }
+
+  @override
+  Future<void> playUrl(String httpsUrl) async {
+    final error = failPlayIf?.call(httpsUrl);
+    if (error != null) {
+      playUrlCalls++;
+      throw error;
+    }
+    await super.playUrl(httpsUrl);
+  }
 }
