@@ -524,8 +524,10 @@ void main() {
 
     test('إعادة المحاولة تجلب رابطاً جديداً بعد فشل الاتصال', () async {
       var fail = true;
+      final resolvedSurahs = <int>[];
       final source = _FakeRecitationSource(
         urlForSurah: (surah) async {
+          resolvedSurahs.add(surah);
           if (fail) {
             throw const RecitationException(
               RecitationErrorKind.networkUnavailable,
@@ -549,11 +551,17 @@ void main() {
         controller.playback.errorKind,
         RecitationErrorKind.networkUnavailable,
       );
+      expect(resolvedSurahs, const <int>[112]);
 
       fail = false;
       await controller.retry();
+      await Future<void>.delayed(Duration.zero);
       expect(controller.playback.status, RecitationPlaybackStatus.playing);
-      expect(source.resolveCalls, 2);
+      // السورة 112: محاولة فاشلة + إعادة محاولة ناجحة؛ السورة 113: جلب مسبق واحد لكون autoAdvance مفعّلاً.
+      expect(resolvedSurahs.where((s) => s == 112).length, 2);
+      expect(resolvedSurahs.where((s) => s == 113).length, 1);
+      expect(resolvedSurahs, const <int>[112, 112, 113]);
+      expect(source.resolveCalls, 3);
     });
 
     test('dispose يتخلص من محرّك الصوت', () async {
