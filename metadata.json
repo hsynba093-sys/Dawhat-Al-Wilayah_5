@@ -1,0 +1,6 @@
+{
+  "name": "دوحة الولاية - هيكل Flutter",
+  "description": "ملفات مشروع Flutter لتطبيق دوحة الولاية (شاشة بداية، شاشة رئيسية، إعدادات، ترجمة، اختبارات، وملف codemagic.yaml).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

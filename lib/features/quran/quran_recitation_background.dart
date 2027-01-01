@@ -1,0 +1,360 @@
+import 'dart:async';
+
+import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
+
+import '../notifications/prayer_notification_service.dart';
+import 'audioplayers_engine.dart';
+import 'quran_models.dart';
+import 'quran_recitation_contracts.dart';
+import 'quran_recitation_controller.dart';
+
+/// معالج الوسائط في الخلفية وعلى شاشة القفل مع إشعار الوسائط وأزرار السماعة.
+class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
+  QuranRecitationAudioHandler(this.controller) {
+    controller.addListener(_syncFromController);
+    _syncFromController();
+  }
+
+  final QuranRecitationController controller;
+  int? _lastMediaSurah;
+  String? _lastMediaTitle;
+  Duration? _lastMediaDuration;
+  AudioProcessingState? _lastProcessingState;
+  bool? _lastPlaying;
+  bool? _lastLoading;
+  Duration? _lastEmittedPosition;
+  DateTime? _lastEmitTime;
+
+  static const Duration _positionJumpThreshold = Duration(milliseconds: 1500);
+  static const Duration _periodicSyncInterval = Duration(seconds: 15);
+
+  void _syncFromController() {
+    final surahNum = controller.surahNumber;
+    final rawName = controller.surahName.trim();
+    final title =
+        'سورة ${rawName.isNotEmpty ? rawName : QuranSurahNames.nameFor(surahNum)}';
+    final state = controller.playback;
+    final duration = state.duration > Duration.zero ? state.duration : null;
+
+    final mediaChanged = _lastMediaSurah != surahNum ||
+        _lastMediaTitle != title ||
+        _lastMediaDuration != duration;
+    if (mediaChanged) {
+      _lastMediaSurah = surahNum;
+      _lastMediaTitle = title;
+      _lastMediaDuration = duration;
+      mediaItem.add(
+        MediaItem(
+          id: 'surah_$surahNum',
+          title: title,
+          displayTitle: title,
+          artist: QuranFoundationRecitationSource.reciterShortName,
+          displaySubtitle: QuranFoundationRecitationSource.reciterShortName,
+          album: 'القرآن الكريم',
+          duration: duration,
+        ),
+      );
+    }
+
+    final isPlaying = state.status == RecitationPlaybackStatus.playing;
+    final isLoading = state.status == RecitationPlaybackStatus.loading;
+    final processingState = switch (state.status) {
+      RecitationPlaybackStatus.loading => AudioProcessingState.loading,
+      RecitationPlaybackStatus.playing ||
+      RecitationPlaybackStatus.paused =>
+        AudioProcessingState.ready,
+      RecitationPlaybackStatus.error => AudioProcessingState.error,
+      RecitationPlaybackStatus.idle => AudioProcessingState.idle,
+    };
+
+    var clampedPosition =
+        state.position < Duration.zero ? Duration.zero : state.position;
+    if (duration != null && clampedPosition > duration) {
+      clampedPosition = duration;
+    }
+
+    final now = DateTime.now();
+    final stateChanged = mediaChanged ||
+        _lastProcessingState != processingState ||
+        _lastPlaying != isPlaying ||
+        _lastLoading != isLoading;
+
+    final shouldEmitPositionTick = _shouldEmitPositionUpdate(
+      clampedPosition: clampedPosition,
+      now: now,
+      isPlaying: isPlaying,
+    );
+
+    if (!stateChanged && !shouldEmitPositionTick) {
+      return;
+    }
+
+    _lastProcessingState = processingState;
+    _lastPlaying = isPlaying;
+    _lastLoading = isLoading;
+    _lastEmittedPosition = clampedPosition;
+    _lastEmitTime = now;
+
+    playbackState.add(
+      PlaybackState(
+        controls: <MediaControl>[
+          MediaControl.skipToPrevious,
+          if (isPlaying || isLoading) MediaControl.pause else MediaControl.play,
+          MediaControl.skipToNext,
+          MediaControl.stop,
+        ],
+        systemActions: const <MediaAction>{
+          MediaAction.seek,
+          MediaAction.seekForward,
+          MediaAction.seekBackward,
+          MediaAction.playPause,
+          MediaAction.play,
+          MediaAction.pause,
+          MediaAction.stop,
+          MediaAction.skipToPrevious,
+          MediaAction.skipToNext,
+        },
+        androidCompactActionIndices: const <int>[0, 1, 2],
+        processingState: processingState,
+        playing: isPlaying,
+        updatePosition: clampedPosition,
+        bufferedPosition: clampedPosition,
+        speed: isPlaying ? 1.0 : 0.0,
+      ),
+    );
+  }
+
+  bool _shouldEmitPositionUpdate({
+    required Duration clampedPosition,
+    required DateTime now,
+    required bool isPlaying,
+  }) {
+    final prevPos = _lastEmittedPosition;
+    final prevTime = _lastEmitTime;
+    if (prevPos == null || prevTime == null) {
+      return true;
+    }
+    if (prevPos == Duration.zero && clampedPosition > Duration.zero) {
+      return true;
+    }
+    final elapsed = now.difference(prevTime);
+    final expectedPos = isPlaying ? prevPos + elapsed : prevPos;
+    final drift = (clampedPosition - expectedPos).abs();
+    if (drift >= _positionJumpThreshold) {
+      return true;
+    }
+    if (isPlaying && elapsed >= _periodicSyncInterval) {
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<void> play() => controller.play();
+
+  @override
+  Future<void> pause() => controller.pause();
+
+  @override
+  Future<void> stop() async {
+    await controller.stop();
+    await super.stop();
+  }
+
+  @override
+  Future<void> seek(Duration position) => controller.seek(position);
+
+  @override
+  Future<void> skipToPrevious() => controller.previousSurah();
+
+  @override
+  Future<void> skipToNext() => controller.nextSurah();
+
+  @override
+  Future<void> onTaskRemoved() async {
+    if (!controller.isPlaying) {
+      await stop();
+    }
+  }
+
+  void detach() {
+    controller.removeListener(_syncFromController);
+  }
+}
+
+/// خدمة مشتركة على مستوى التطبيق لإدارة مشغّل التلاوة في الخلفية وجلسة الصوت.
+class QuranRecitationService {
+  QuranRecitationService._();
+
+  static final QuranRecitationService instance = QuranRecitationService._();
+
+  static const String notificationChannelId = 'com.dawhatalwilayah.recitation';
+  static const String notificationIconResource = 'drawable/ic_stat_recitation';
+
+  QuranRecitationController? _controller;
+  QuranRecitationAudioHandler? _handler;
+  Future<QuranRecitationController>? _initFuture;
+  AudioSession? _audioSession;
+  StreamSubscription<void>? _noisySub;
+  StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
+  bool _audioServiceInitAttempted = false;
+  bool _notificationPermissionRequested = false;
+  Object? _lastInitError;
+
+  QuranRecitationController? get activeController => _controller;
+
+  /// يشير إلى نجاح تهيئة `AudioService` وربط إشعار الوسائط.
+  bool get isMediaServiceReady => _handler != null;
+
+  /// آخر خطأ حدث أثناء تهيئة `AudioService` (إن وُجد).
+  Object? get lastInitError => _lastInitError;
+
+  Future<QuranRecitationController> ensureController({
+    required int initialSurahNumber,
+    required String initialSurahName,
+  }) async {
+    final existing = _controller;
+    if (existing != null) {
+      if (!existing.isActive) {
+        await existing.switchSurah(
+          initialSurahNumber,
+          surahName: initialSurahName,
+        );
+      }
+      return existing;
+    }
+
+    final pending = _initFuture;
+    if (pending != null) {
+      return pending;
+    }
+
+    final future = _initialize(
+      initialSurahNumber: initialSurahNumber,
+      initialSurahName: initialSurahName,
+    );
+    _initFuture = future;
+    try {
+      return await future;
+    } finally {
+      _initFuture = null;
+    }
+  }
+
+  Future<void> _requestNotificationPermissionOnce() async {
+    if (_notificationPermissionRequested) {
+      return;
+    }
+    _notificationPermissionRequested = true;
+    try {
+      await PrayerNotificationService.requestNotificationPermissionOnly();
+    } catch (error, stackTrace) {
+      debugPrint(
+        'QuranRecitationService: POST_NOTIFICATIONS request failed: $error\n$stackTrace',
+      );
+    }
+  }
+
+  Future<void> _setupAudioSession(QuranRecitationController controller) async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.music());
+      _audioSession = session;
+      await _noisySub?.cancel();
+      await _interruptionSub?.cancel();
+      _noisySub = session.becomingNoisyEventStream.listen((_) {
+        unawaited(controller.handleBecomingNoisy());
+      });
+      _interruptionSub = session.interruptionEventStream.listen((event) {
+        unawaited(
+          controller.handleAudioInterruption(
+            begin: event.begin,
+            duck: event.type == AudioInterruptionType.duck,
+          ),
+        );
+      });
+    } catch (error, stackTrace) {
+      // في بيئات الاختبار أو المنصات غير المدعومة يستمر التشغيل بدون audio_session.
+      debugPrint(
+        'QuranRecitationService: audio_session setup failed: $error\n$stackTrace',
+      );
+    }
+  }
+
+  Future<void> _initAudioService(QuranRecitationController controller) async {
+    if (_audioServiceInitAttempted || _handler != null) {
+      return;
+    }
+    _audioServiceInitAttempted = true;
+    try {
+      final handler = await AudioService.init(
+        builder: () => QuranRecitationAudioHandler(controller),
+        config: const AudioServiceConfig(
+          androidNotificationChannelId: notificationChannelId,
+          androidNotificationChannelName: 'تلاوة القرآن الكريم',
+          androidNotificationChannelDescription:
+              'التحكم في تشغيل التلاوة في الخلفية وعلى شاشة القفل',
+          androidNotificationIcon: notificationIconResource,
+          androidNotificationOngoing: true,
+          androidStopForegroundOnPause: true,
+          androidNotificationClickStartsActivity: true,
+          androidResumeOnClick: true,
+        ),
+      );
+      _handler = handler;
+      _lastInitError = null;
+    } catch (error, stackTrace) {
+      _handler = null;
+      _lastInitError = error;
+      debugPrint(
+        'QuranRecitationService: AudioService.init FAILED — '
+        'media notification will not appear: $error\n$stackTrace',
+      );
+    }
+  }
+
+  Future<QuranRecitationController> _initialize({
+    required int initialSurahNumber,
+    required String initialSurahName,
+  }) async {
+    final controller = QuranRecitationController(
+      surahNumber: initialSurahNumber,
+      surahName: initialSurahName,
+      source: const QuranFoundationRecitationSource(),
+      engine: AudioplayersQuranEngine(),
+      onBeforePlay: () async {
+        await _requestNotificationPermissionOnce();
+        await _audioSession?.setActive(true);
+      },
+      onAfterStop: () async {
+        await _audioSession?.setActive(false);
+      },
+    );
+
+    await _setupAudioSession(controller);
+    await _initAudioService(controller);
+
+    _controller = controller;
+    return controller;
+  }
+
+  Future<void> stopAndRelease() async {
+    final handler = _handler;
+    final controller = _controller;
+    _handler = null;
+    _controller = null;
+    handler?.detach();
+    await _noisySub?.cancel();
+    _noisySub = null;
+    await _interruptionSub?.cancel();
+    _interruptionSub = null;
+    if (handler != null) {
+      await handler.stop();
+    } else if (controller != null) {
+      await controller.stop();
+    }
+    controller?.dispose();
+  }
+}

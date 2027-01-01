@@ -1,0 +1,10 @@
+{
+  "name": "dawhat-alwilayah-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "node -e \"const http=require('http');const h='<!doctype html><html lang=ar dir=rtl><head><meta charset=utf-8><meta name=viewport content=width=device-width,initial-scale=1><title>دوحة الولاية - Flutter</title></head><body style=font-family:system-ui,sans-serif;background:#f6f4ee;color:#17211e;display:flex;min-height:100vh;margin:0;align-items:center;justify-content:center;padding:24px;text-align:center><main style=max-width:480px;background:#fff;border-width:1px;border-style:solid;border-color:#e3ddd0;border-radius:16px;padding:28px><h1 style=color:#0f5c4d;margin:0>دوحة الولاية</h1><p style=line-height:1.7>هذا المشروع بلغة <strong>Flutter فقط</strong> (وليس تطبيق ويب).</p><p style=color:#56635e;line-height:1.7>ملفات المشروع جاهزة مباشرة في الجذر (lib و test و pubspec.yaml و codemagic.yaml) للمزامنة مع GitHub والبناء عبر Codemagic.</p></main></body></html>';http.createServer((req,res)=>{res.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});res.end(h)}).listen(3000,'0.0.0.0',()=>console.log('Listening on 3000'))\"",
+    "build": "echo 'Flutter-only project: build with Codemagic using codemagic.yaml'",
+    "lint": "echo 'Flutter-only project: run flutter analyze'"
+  }
+}

@@ -1,0 +1,56 @@
+name: dawhat_alwilayah
+description: تطبيق دوحة الولاية - الهيكل الأساسي (Flutter فقط).
+publish_to: 'none'
+version: 0.2.0+45
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  shared_preferences: ^2.3.2
+  geolocator: ^14.0.0
+  sensors_plus: ^7.0.0
+  timezone: ^0.10.1
+  geomag: ^0.3.0
+  flutter_local_notifications: ^19.0.0
+  file_picker: ^10.3.2
+  share_plus: ^11.1.0
+  wakelock_plus: ^1.3.3
+  audioplayers: ^6.1.0
+  audio_service: ^0.18.18
+  audio_session: ^0.1.25
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/data/banner_items.json
+    - assets/data/quran.json
+    - assets/data/quran-uthmani.txt
+    - assets/data/quran-data.xml
+    - assets/data/duas.json
+    - assets/data/ziyarat.json
+    - assets/data/adhkar.json
+    - assets/data/taqeebat.json
+    - assets/data/narrations.json
+    - assets/data/deeds.json
+    - assets/data/rakaat.json
+    - assets/data/guide.json
+    - assets/data/hijri_events.json
+    - assets/data/cities.tsv.gz
+  fonts:
+    - family: AmiriQuran
+      fonts:
+        - asset: assets/data/AmiriQuran-Regular.ttf
+    - family: SurahNames
+      fonts:
+        - asset: assets/data/Elgharib Surah Name Without.ttf
+

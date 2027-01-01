@@ -1,0 +1,323 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+/// حالات تشغيل التلاوة الصوتية عبر الإنترنت.
+enum RecitationPlaybackStatus {
+  idle,
+  loading,
+  playing,
+  paused,
+  error,
+}
+
+/// تصنيف أخطاء التلاوة لعرض رسائل واضحة ومناسبة للمستخدم.
+enum RecitationErrorKind {
+  none,
+  sourceUnavailable,
+  networkUnavailable,
+  invalidAudioUrl,
+  unknown,
+}
+
+/// استثناء موحّد لطبقة التلاوة.
+class RecitationException implements Exception {
+  const RecitationException(this.kind, [this.message = '']);
+
+  final RecitationErrorKind kind;
+  final String message;
+
+  @override
+  String toString() =>
+      message.isEmpty ? 'RecitationException($kind)' : 'RecitationException($kind: $message)';
+}
+
+/// بيانات تعريف مصدر التلاوة ونسبته للمستخدم.
+class RecitationSourceInfo {
+  const RecitationSourceInfo({
+    required this.id,
+    required this.name,
+    required this.isEnabled,
+  });
+
+  final String id;
+  final String name;
+  final bool isEnabled;
+}
+
+/// حالة مشغّل التلاوة الحالية لسورة كاملة.
+class RecitationPlaybackState {
+  const RecitationPlaybackState({
+    required this.status,
+    required this.position,
+    required this.duration,
+    required this.errorKind,
+  });
+
+  static const RecitationPlaybackState initial = RecitationPlaybackState(
+    status: RecitationPlaybackStatus.idle,
+    position: Duration.zero,
+    duration: Duration.zero,
+    errorKind: RecitationErrorKind.none,
+  );
+
+  final RecitationPlaybackStatus status;
+  final Duration position;
+  final Duration duration;
+  final RecitationErrorKind errorKind;
+
+  RecitationPlaybackState copyWith({
+    RecitationPlaybackStatus? status,
+    Duration? position,
+    Duration? duration,
+    RecitationErrorKind? errorKind,
+  }) {
+    return RecitationPlaybackState(
+      status: status ?? this.status,
+      position: position ?? this.position,
+      duration: duration ?? this.duration,
+      errorKind: errorKind ?? this.errorKind,
+    );
+  }
+}
+
+/// يتحقق من أن رابط الصوت نص HTTPS صالح فقط (بدون http أو بيانات اعتماد أو فراغات).
+String? validateHttpsAudioUrl(Object? raw) {
+  if (raw is! String) {
+    return null;
+  }
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || RegExp(r'\s').hasMatch(trimmed)) {
+    return null;
+  }
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null ||
+      uri.scheme.toLowerCase() != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
+    return null;
+  }
+  return uri.toString();
+}
+
+/// واجهة مصدر التلاوة الذي يجلب رابط الصوت (HTTPS) لسورة كاملة.
+abstract class QuranRecitationSource {
+  RecitationSourceInfo get info;
+
+  Future<String> resolveAudioUrl(int surahNumber);
+}
+
+/// مصدر التلاوة الافتراضي (عبد الباسط عبد الصمد - مرتل) عبر واجهة Quran Foundation.
+class QuranFoundationRecitationSource implements QuranRecitationSource {
+  const QuranFoundationRecitationSource({
+    this.endpoint = defaultEndpoint,
+    this.apiKey = defaultApiKey,
+    this.connectionTimeout = const Duration(seconds: 12),
+    this.requestTimeout = const Duration(seconds: 15),
+    this.httpClientFactory,
+  });
+
+  static const String defaultEndpoint =
+      'https://eywdfcxvjutsxrdihrqo.supabase.co/functions/v1/swift-api';
+  static const String defaultApiKey =
+      'sb_publishable_TfjAsT-moK9K0Eo-hdG0uQ_8tTrUmKq';
+  static const String reciterShortName = 'عبد الباسط عبد الصمد (مرتل)';
+  static const String attributionText =
+      'عبد الباسط عبد الصمد (مرتل) - المصدر: Quran Foundation';
+  static const int maxResponseBytes = 64 * 1024;
+
+  final String endpoint;
+  final String apiKey;
+  final Duration connectionTimeout;
+  final Duration requestTimeout;
+  final HttpClient Function()? httpClientFactory;
+
+  @override
+  RecitationSourceInfo get info => const RecitationSourceInfo(
+        id: 'quran_foundation_abdul_basit_murattal',
+        name: attributionText,
+        isEnabled: true,
+      );
+
+  @override
+  Future<String> resolveAudioUrl(int surahNumber) async {
+    if (surahNumber < 1 || surahNumber > 114) {
+      throw const RecitationException(
+        RecitationErrorKind.sourceUnavailable,
+        'Surah number out of range',
+      );
+    }
+
+    final validEndpoint = validateHttpsAudioUrl(endpoint);
+    if (validEndpoint == null) {
+      throw const RecitationException(
+        RecitationErrorKind.invalidAudioUrl,
+        'Invalid recitation endpoint URL',
+      );
+    }
+
+    final client = (httpClientFactory ?? HttpClient.new)();
+    client.connectionTimeout = connectionTimeout;
+
+    try {
+      final request =
+          await client.postUrl(Uri.parse(validEndpoint)).timeout(requestTimeout);
+      request.headers.set('apikey', apiKey);
+      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      final bodyBytes = utf8.encode(jsonEncode(<String, int>{
+        'chapter': surahNumber,
+      }));
+      request.contentLength = bodyBytes.length;
+      request.add(bodyBytes);
+
+      final response = await request.close().timeout(requestTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        await response.drain<void>().timeout(requestTimeout);
+        throw RecitationException(
+          RecitationErrorKind.sourceUnavailable,
+          'HTTP ${response.statusCode}',
+        );
+      }
+
+      final bytes = await _readBoundedBytes(response, maxResponseBytes)
+          .timeout(requestTimeout);
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map<Object?, Object?>) {
+        throw const RecitationException(
+          RecitationErrorKind.sourceUnavailable,
+          'Unexpected response payload',
+        );
+      }
+
+      final rawUrl = decoded['audio_url'];
+      if (rawUrl == null || (rawUrl is String && rawUrl.trim().isEmpty)) {
+        throw const RecitationException(
+          RecitationErrorKind.sourceUnavailable,
+          'Missing audio_url',
+        );
+      }
+
+      final validated = validateHttpsAudioUrl(rawUrl);
+      if (validated == null) {
+        throw const RecitationException(
+          RecitationErrorKind.invalidAudioUrl,
+          'Non-HTTPS or invalid audio_url',
+        );
+      }
+      return validated;
+    } on RecitationException {
+      rethrow;
+    } on SocketException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.networkUnavailable,
+        e.message,
+      );
+    } on HandshakeException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.networkUnavailable,
+        e.message,
+      );
+    } on HttpException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.networkUnavailable,
+        e.message,
+      );
+    } on TimeoutException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.networkUnavailable,
+        e.message ?? 'Request timed out',
+      );
+    } on FormatException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.sourceUnavailable,
+        e.message,
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<List<int>> _readBoundedBytes(
+    Stream<List<int>> stream,
+    int maxBytes,
+  ) async {
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in stream) {
+      if (buffer.length + chunk.length > maxBytes) {
+        throw const RecitationException(
+          RecitationErrorKind.sourceUnavailable,
+          'Response too large',
+        );
+      }
+      buffer.add(chunk);
+    }
+    return buffer.takeBytes();
+  }
+}
+
+/// مصدر معطّل (مفيد للاختبارات أو عند تعطيل الخدمة).
+class DisabledRecitationSource implements QuranRecitationSource {
+  const DisabledRecitationSource();
+
+  @override
+  RecitationSourceInfo get info => const RecitationSourceInfo(
+        id: 'none',
+        name: '',
+        isEnabled: false,
+      );
+
+  @override
+  Future<String> resolveAudioUrl(int surahNumber) async {
+    throw const RecitationException(RecitationErrorKind.sourceUnavailable);
+  }
+}
+
+/// واجهة محرّك تشغيل الصوت (قابلة للاستبدال في الاختبارات).
+abstract class QuranAudioEngine {
+  Future<void> playUrl(String httpsUrl);
+  Future<void> resume();
+  Future<void> pause();
+  Future<void> stop();
+  Future<void> seek(Duration position);
+  Future<void> setVolume(double volume);
+  Stream<Duration> get onPositionChanged;
+  Stream<Duration> get onDurationChanged;
+  Stream<void> get onComplete;
+  Future<void> dispose();
+}
+
+/// محرّك صامت افتراضي للاستخدام في الاختبارات عند عدم تمرير محرّك فعلي.
+class NoOpAudioEngine implements QuranAudioEngine {
+  const NoOpAudioEngine();
+
+  @override
+  Future<void> playUrl(String httpsUrl) async {}
+
+  @override
+  Future<void> resume() async {}
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> seek(Duration position) async {}
+
+  @override
+  Future<void> setVolume(double volume) async {}
+
+  @override
+  Stream<Duration> get onPositionChanged => const Stream<Duration>.empty();
+
+  @override
+  Stream<Duration> get onDurationChanged => const Stream<Duration>.empty();
+
+  @override
+  Stream<void> get onComplete => const Stream<void>.empty();
+
+  @override
+  Future<void> dispose() async {}
+}

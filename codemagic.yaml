@@ -1,0 +1,53 @@
+workflows:
+  android-debug-apk:
+    name: Build Release APK - Dawhat Al-Wilayah
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      flutter: stable
+      java: 17
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+    scripts:
+      - name: Generate Android files if missing
+        script: |
+          set -e
+          if [ ! -f "android/settings.gradle" ] && [ ! -f "android/settings.gradle.kts" ]; then
+            echo "Android directory is missing. Generating it safely..."
+            TMP_DIR="$(mktemp -d)"
+            flutter create --platforms=android --org com.dawhatalwilayah --project-name dawhat_alwilayah "$TMP_DIR/temp_app"
+            rm -rf android
+            cp -r "$TMP_DIR/temp_app/android" ./android
+            rm -rf "$TMP_DIR"
+            echo "Android directory generated successfully."
+          else
+            echo "Android directory already exists. Skipping generation."
+          fi
+      - name: Configure and verify Android manifest, MainActivity, icons, keep.xml, and desugaring
+        script: |
+          set -e
+          python3 tool/configure_android.py
+      - name: Get Flutter packages
+        script: |
+          flutter pub get
+      - name: Build offline GeoNames cities database
+        script: |
+          set -e
+          python3 tool/build_geonames_cities.py --cache-dir tool/.geonames_cache --skip-if-populated
+      - name: Analyze Dart code
+        script: |
+          set -o pipefail
+          flutter analyze --no-fatal-infos 2>&1 | tee analyze.log || { echo "=== ERRORS ==="; grep -E "(error|warning) •" analyze.log; exit 1; }
+      - name: Run tests
+        script: |
+          flutter test
+      - name: Build single release APK (arm + arm64)
+        script: |
+          flutter build apk --release --target-platform android-arm,android-arm64
+    artifacts:
+      - build/app/outputs/flutter-apk/app-release.apk
