@@ -95,13 +95,14 @@ class QuranRecitationController extends ChangeNotifier {
   QuranRecitationSource get source => _source;
   String get currentSourceName =>
       _currentTrackSourceName ?? _reciter.sourceName;
-  String get sourceAttribution =>
-      (_reciter.isAyahByAyah || _source is QuranFoundationRecitationSource)
-          ? QuranFoundationRecitationSource.attributionFor(
-              _reciter,
-              sourceName: currentSourceName,
-            )
-          : _source.info.name;
+  String get sourceAttribution => (_reciter.isAyahByAyah ||
+          _reciter.isDirectSurah ||
+          _source is QuranFoundationRecitationSource)
+      ? QuranFoundationRecitationSource.attributionFor(
+          _reciter,
+          sourceName: currentSourceName,
+        )
+      : _source.info.name;
   RecitationPlaybackState get playback => _playback;
   List<AyahTimestamp> get currentTimestamps => _currentTimestamps;
   String? get activeAyahRef => activeAyahRefNotifier.value;
@@ -498,7 +499,12 @@ class QuranRecitationController extends ChangeNotifier {
   }
 
   void _prefetchNextSurahIfEnabled() {
-    if (_disposed || !autoAdvance || !isSourceEnabled || !canGoNext) {
+    if (_disposed ||
+        !autoAdvance ||
+        !isSourceEnabled ||
+        !canGoNext ||
+        _reciter.isAyahByAyah ||
+        _reciter.isDirectSurah) {
       return;
     }
     final nextReciter = _reciter;
@@ -701,6 +707,37 @@ class QuranRecitationController extends ChangeNotifier {
           targetSurah: targetSurah,
           opId: opId,
         );
+        return;
+      }
+
+      if (targetReciter.isDirectSurah) {
+        _clearAyahQueue();
+        final url = buildArchiveOrgSurahUrl(targetReciter, targetSurah);
+        if (url == null) {
+          throw const RecitationException(
+            RecitationErrorKind.invalidAudioUrl,
+            'Invalid direct Archive.org surah URL',
+          );
+        }
+        _currentTrackSourceName = targetReciter.sourceName;
+        _currentTimestamps = const <AyahTimestamp>[];
+        await _playUrlWithRetry(url, targetReciter, targetSurah, opId);
+        if (_disposed ||
+            opId != _loadOpId ||
+            _surahNumber != targetSurah ||
+            _reciter != targetReciter) {
+          return;
+        }
+        _pendingStartAyah = null;
+        _hasLoadedCurrentUrl = true;
+        _keepForegroundWhileLoading = false;
+        _playback = _playback.copyWith(
+          status: RecitationPlaybackStatus.playing,
+          position: Duration.zero,
+          errorKind: RecitationErrorKind.none,
+        );
+        _syncActiveAyahForCurrentPosition();
+        _safeNotify();
         return;
       }
 

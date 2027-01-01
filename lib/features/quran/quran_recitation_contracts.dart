@@ -52,6 +52,36 @@ enum RecitationReciter {
     // تم التحقق من ملفات Karim_Mansoori_40kbps على everyayah.com:
     // ملفات SSS000.mp3 متوفرة (200) لجميع السور 2..114 عدا التوبة (9) والفاتحة (1).
     hasSeparateBasmalaFile: true,
+  ),
+  amerAlkazemi(
+    id: 'amer_alkazemi',
+    shortName: 'عامر الكاظمي',
+    sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    archiveItemId: '20231228_20231228_1305',
+  ),
+  sadatFatemi(
+    id: 'sadat_fatemi',
+    shortName: 'مرتضى سادات فاطمي',
+    sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    archiveItemId: 'faERYITUOTIYRYTTUIUYEREtimi002',
+  ),
+  abbasEmamJomeh(
+    id: 'abbas_emam_jomeh',
+    shortName: 'عباس إمام جمعة',
+    sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    archiveItemId: 'Abbas-Jum3a',
+  ),
+  maythamAltammar(
+    id: 'maytham_altammar',
+    shortName: 'ميثم التمار',
+    sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    archiveItemId: 'Quran_maythamAlTammar',
+  ),
+  moatazAghaei(
+    id: 'moataz_aghaei',
+    shortName: 'معتز آقايي',
+    sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    archiveItemId: '3425687980967656789855623554657688',
   );
 
   const RecitationReciter({
@@ -60,6 +90,7 @@ enum RecitationReciter {
     required this.sourceName,
     this.everyAyahFolder,
     this.hasSeparateBasmalaFile = false,
+    this.archiveItemId,
   });
 
   final String id;
@@ -67,8 +98,10 @@ enum RecitationReciter {
   final String sourceName;
   final String? everyAyahFolder;
   final bool hasSeparateBasmalaFile;
+  final String? archiveItemId;
 
   bool get isAyahByAyah => everyAyahFolder != null;
+  bool get isDirectSurah => archiveItemId != null;
 
   static const RecitationReciter defaultReciter = RecitationReciter.abdulbasit;
 
@@ -320,6 +353,77 @@ List<RecitationQueueItem> buildEveryAyahQueue({
   return List<RecitationQueueItem>.unmodifiable(items);
 }
 
+const List<String> _moatazAghaeiStdTokens = <String>[
+  'الحمد', 'البقرة', 'ال عمران', 'النساء', 'المائدة', 'الأنعام', 'الاعراف', 'الأنفال', 'التوبة', 'يونس',
+  'هود', 'يوسف', 'الرعد', '', 'الحجر', 'النحل', 'الإسراء', '', 'مريم', 'طه',
+  'الأنبياء', 'الحج', 'المؤمنون', 'النور', 'الفرقان', 'الشعراء', 'النمل', 'القصص', '', '',
+  'لقمان', 'السجدة', '', 'سبإ', 'فاطر', '', 'الصافات', 'ص', 'الزمر', 'غافر',
+  'فصلت', 'الشورى', 'الزخرف', '', 'الجاثية', 'الأحقاف', '', 'الفتح', 'الحجرات', 'ق',
+  'الذاريات', 'الطور', 'النجم', 'القمر', '', 'الواقعة', 'الحديد', 'المجادلة', 'الحشر', 'الممتحنة',
+  'الصف', '', 'المنافقون', 'التغابن', 'الطلاق', 'التحريم', 'الملك', '', 'الحاقة', 'المعارج',
+  '', 'الجن', 'المزمل', 'المدثر', 'القيامة', 'الإنسان', 'المرسلات', 'النبإ', 'النازعات', 'عبس',
+  'التكوير', 'الانفطار', 'المطففين', 'الانشقاق', 'البروج', 'الطارق', 'الأعلى', 'الغاشية', 'الفجر', 'البلد',
+  'الشمس', 'الليل', 'الضحى', 'الأنشراح', 'التين', '', 'القدر', 'البينة', 'الزلزلة', 'العاديات',
+  'القارعة', 'التكاثر', 'العصر', 'الهمزة', 'الفيل', 'قريش', 'الماعون', 'الكوثر', 'الكافرون', 'النصر',
+  'المسد', 'الإخلاص', 'الفلق', 'الناس',
+];
+
+const Map<int, String> _moatazAghaeiOverrides = <int, String>{
+  14: ' سورة إبراهيم مع الآيات للقارئ معتز آقائي.mp3',
+  18: ' سورة الكهف مع الآيات للقارئ معتز آقائي.mp3',
+  29: ' سورة العنكبوت مع الآيات للقارئ معتز آقائي.mp3',
+  30: ' سورة الروم مع الآيات للقارئ معتز آقائي.mp3',
+  33: ' سورة الاحزاب مع الآيات للقارئ معتز آقائي.mp3',
+  36: ' سورة يس كاملة القارئ معتز آقائي.mp3',
+  44: ' سورة الدخان مع الآيات للقارئ معتز آقائي.mp3',
+  47: ' سورة محمد ( صلى الله عليه وآله وسلم ) مع الآيات للقارئ معتز آقائي.mp3',
+  55: ' سورة الرحمن مع الآيات للقارئ معتز آقائي.mp3',
+  62: ' سورة الجمعة مع الآيات للقارئ معتز آقائي.mp3',
+  68: ' سورة القلم مع الآيات  للقارئ معتز آقائي.mp3',
+  71: ' سورة نوح مع صور الآيات للقارئ معتز آقائي.mp3',
+  96: ' سورة العلق مع الايات وسجدة الشكر للقارئ معتز آقائي.mp3',
+};
+
+/// يبني رابط HTTPS مباشر لملف السورة على Archive.org بناءً على الروابط الـ114 المفحوصة فعلياً.
+String? buildArchiveOrgSurahUrl(
+  RecitationReciter reciter,
+  int surahNumber,
+) {
+  final itemId = reciter.archiveItemId;
+  if (itemId == null || surahNumber < 1 || surahNumber > 114) {
+    return null;
+  }
+  final sss = surahNumber.toString().padLeft(3, '0');
+  final String fileName;
+  switch (reciter) {
+    case RecitationReciter.amerAlkazemi:
+      fileName = '$sss.mp3';
+    case RecitationReciter.sadatFatemi:
+      fileName = 'fatimi$sss.mp3';
+    case RecitationReciter.abbasEmamJomeh:
+      fileName = surahNumber == 41
+          ? '0041.mp3'
+          : (surahNumber == 42 ? '0042.mp3' : '$sss.mp3');
+    case RecitationReciter.maythamAltammar:
+      fileName = 'Quran$surahNumber.mp3';
+    case RecitationReciter.moatazAghaei:
+      final override = _moatazAghaeiOverrides[surahNumber];
+      if (override != null) {
+        fileName = override;
+      } else {
+        final token = _moatazAghaeiStdTokens[surahNumber - 1];
+        if (token.isEmpty) {
+          return null;
+        }
+        fileName = ' سورة $token مع الايات للقارئ معتز آقائي.mp3';
+      }
+    default:
+      return null;
+  }
+  final uri = Uri.https('archive.org', '/download/$itemId/$fileName');
+  return validateHttpsAudioUrl(uri.toString());
+}
+
 final RegExp _verseKeyPattern = RegExp(r'^(\d{1,3}):(\d{1,3})$');
 
 /// يحلل مصفوفة `timestamps` القادمة من `swift-api` بأمان:
@@ -497,6 +601,11 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
   static const String sourceName = 'Quran Foundation';
   static const String mp3QuranSourceName = 'MP3Quran';
   static const String everyAyahSourceName = 'EveryAyah.com';
+  static const String archiveOrgSourceName = 'Archive.org';
+  static const String archiveOrgTermsNote =
+      'شروط استخدام Archive.org: عامر الكاظمي (Public Domain Mark 1.0)، '
+      'ميثم التمار (CC0 1.0)، ومرتضى سادات فاطمي وعباس إمام جمعة ومعتز آقايي '
+      '(بلا رخصة صريحة؛ وفق شروط استخدام archive.org).';
   static const String reciterShortName = 'عبد الباسط عبد الصمد (مرتل)';
   static const String attributionText =
       'عبد الباسط عبد الصمد (مرتل) - المصدر: Quran Foundation';
@@ -525,6 +634,7 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
     final lines = <String>[
       for (final entry in bySource.entries)
         '${entry.value.join('، ')} - المصدر: ${entry.key}',
+      archiveOrgTermsNote,
     ];
     return 'التلاوة: ${lines.join('\n')}';
   }

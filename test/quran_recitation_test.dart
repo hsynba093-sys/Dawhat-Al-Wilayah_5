@@ -826,7 +826,7 @@ void main() {
   });
 
   group('SettingsScreen About', () {
-    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+51 في عن التطبيق',
+    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+52 في عن التطبيق',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final settings = SettingsController();
@@ -878,7 +878,35 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.textContaining('0.2.0+51'), findsOneWidget);
+      expect(
+        find.textContaining(RecitationReciter.amerAlkazemi.shortName),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(RecitationReciter.sadatFatemi.shortName),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(RecitationReciter.abbasEmamJomeh.shortName),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(RecitationReciter.maythamAltammar.shortName),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(RecitationReciter.moatazAghaei.shortName),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          QuranFoundationRecitationSource.archiveOrgSourceName,
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Public Domain Mark 1.0'), findsOneWidget);
+      expect(find.textContaining('CC0 1.0'), findsOneWidget);
+      expect(find.textContaining('0.2.0+52'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -1576,13 +1604,37 @@ void main() {
         RecitationReciter.karimMansoori.sourceName,
         QuranFoundationRecitationSource.everyAyahSourceName,
       );
+      expect(
+        RecitationReciter.fromId('amer_alkazemi'),
+        RecitationReciter.amerAlkazemi,
+      );
+      expect(
+        RecitationReciter.fromId('sadat_fatemi'),
+        RecitationReciter.sadatFatemi,
+      );
+      expect(
+        RecitationReciter.fromId('abbas_emam_jomeh'),
+        RecitationReciter.abbasEmamJomeh,
+      );
+      expect(
+        RecitationReciter.fromId('maytham_altammar'),
+        RecitationReciter.maythamAltammar,
+      );
+      expect(
+        RecitationReciter.fromId('moataz_aghaei'),
+        RecitationReciter.moatazAghaei,
+      );
+      expect(
+        RecitationReciter.amerAlkazemi.sourceName,
+        QuranFoundationRecitationSource.archiveOrgSourceName,
+      );
       expect(RecitationReciter.fromId(null), RecitationReciter.abdulbasit);
       expect(RecitationReciter.fromId(''), RecitationReciter.abdulbasit);
       expect(
         RecitationReciter.fromId('unknown_reciter'),
         RecitationReciter.abdulbasit,
       );
-      expect(RecitationReciter.values.length, 6);
+      expect(RecitationReciter.values.length, 11);
     });
 
     test('sanitizeRecitationSource يتحقق من حقل المصدر بأمان ويعود للافتراضي',
@@ -2732,6 +2784,140 @@ void main() {
       expect(
         controller.sourceAttribution,
         'شهريار برهيزكار - المصدر: EveryAyah.com',
+      );
+    });
+  });
+
+  group('Archive.org direct surah recitation', () {
+    test('يبني روابط HTTPS صالحة لجميع السور الـ114 للقرّاء الخمسة', () {
+      const archiveReciters = <RecitationReciter>[
+        RecitationReciter.amerAlkazemi,
+        RecitationReciter.sadatFatemi,
+        RecitationReciter.abbasEmamJomeh,
+        RecitationReciter.maythamAltammar,
+        RecitationReciter.moatazAghaei,
+      ];
+      for (final reciter in archiveReciters) {
+        expect(reciter.isDirectSurah, isTrue);
+        expect(reciter.isAyahByAyah, isFalse);
+        expect(buildArchiveOrgSurahUrl(reciter, 0), isNull);
+        expect(buildArchiveOrgSurahUrl(reciter, 115), isNull);
+        for (var s = 1; s <= 114; s++) {
+          final url = buildArchiveOrgSurahUrl(reciter, s);
+          expect(url, isNotNull, reason: '${reciter.id} surah $s');
+          expect(validateHttpsAudioUrl(url), url);
+          expect(url!.startsWith('https://archive.org/download/'), isTrue);
+        }
+      }
+
+      // الحالات الخاصة للأسماء المفحوصة فعلياً.
+      expect(
+        buildArchiveOrgSurahUrl(RecitationReciter.amerAlkazemi, 1),
+        'https://archive.org/download/20231228_20231228_1305/001.mp3',
+      );
+      expect(
+        buildArchiveOrgSurahUrl(RecitationReciter.sadatFatemi, 114),
+        'https://archive.org/download/faERYITUOTIYRYTTUIUYEREtimi002/fatimi114.mp3',
+      );
+      expect(
+        buildArchiveOrgSurahUrl(RecitationReciter.abbasEmamJomeh, 40),
+        'https://archive.org/download/Abbas-Jum3a/040.mp3',
+      );
+      expect(
+        buildArchiveOrgSurahUrl(RecitationReciter.abbasEmamJomeh, 41),
+        'https://archive.org/download/Abbas-Jum3a/0041.mp3',
+      );
+      expect(
+        buildArchiveOrgSurahUrl(RecitationReciter.abbasEmamJomeh, 42),
+        'https://archive.org/download/Abbas-Jum3a/0042.mp3',
+      );
+      expect(
+        buildArchiveOrgSurahUrl(RecitationReciter.maythamAltammar, 9),
+        'https://archive.org/download/Quran_maythamAlTammar/Quran9.mp3',
+      );
+      expect(
+        buildArchiveOrgSurahUrl(RecitationReciter.moatazAghaei, 36),
+        contains('3425687980967656789855623554657688/'),
+      );
+      expect(
+        Uri.decodeFull(
+          buildArchiveOrgSurahUrl(RecitationReciter.moatazAghaei, 47)!,
+        ),
+        endsWith('سورة محمد ( صلى الله عليه وآله وسلم ) مع الآيات للقارئ معتز آقائي.mp3'),
+      );
+      expect(
+        Uri.decodeFull(
+          buildArchiveOrgSurahUrl(RecitationReciter.moatazAghaei, 96)!,
+        ),
+        endsWith('سورة العلق مع الايات وسجدة الشكر للقارئ معتز آقائي.mp3'),
+      );
+    });
+
+    test('يشغّل قارئ Archive.org مباشرةً بلا swift-api وبلا تظليل مع نسبة المصدر وإعادة المحاولة',
+        () async {
+      final source = _FakeReciterTrackSource(
+        (surah, reciter) async => throw StateError('swift-api must not be called'),
+      );
+      final engine = _PreloadableFakeAudioEngine();
+      var failures = 0;
+      engine.failPlayIf = (url) {
+        if (url.endsWith('/001.mp3') && failures == 0) {
+          failures++;
+          return const RecitationException(
+            RecitationErrorKind.networkUnavailable,
+          );
+        }
+        return null;
+      };
+      final controller = QuranRecitationController(
+        surahNumber: 1,
+        surahName: 'الفاتحة',
+        initialReciter: RecitationReciter.amerAlkazemi,
+        source: source,
+        engine: engine,
+        autoAdvance: true,
+        maxTransientRetries: 1,
+        retryBaseDelay: Duration.zero,
+      );
+      final handler = QuranRecitationAudioHandler(controller);
+      addTearDown(() {
+        handler.detach();
+        controller.dispose();
+      });
+
+      await controller.play();
+      expect(source.resolveCalls, 0);
+      expect(failures, 1);
+      expect(controller.playback.status, RecitationPlaybackStatus.playing);
+      expect(
+        engine.lastPlayedUrl,
+        'https://archive.org/download/20231228_20231228_1305/001.mp3',
+      );
+      expect(controller.currentTimestamps, isEmpty);
+      expect(controller.activeAyahRef, isNull);
+      expect(controller.sourceAttribution, 'عامر الكاظمي - المصدر: Archive.org');
+      expect(handler.mediaItem.value?.artist, 'عامر الكاظمي');
+      expect(handler.mediaItem.value?.album, contains('Archive.org'));
+
+      // الانتقال للسورة التالية لا يستدعي swift-api.
+      await controller.nextSurah();
+      expect(source.resolveCalls, 0);
+      expect(
+        engine.lastPlayedUrl,
+        'https://archive.org/download/20231228_20231228_1305/002.mp3',
+      );
+      expect(controller.activeAyahRef, isNull);
+
+      // التبديل إلى قارئ Archive.org آخر يعمل مباشرةً أيضاً.
+      await controller.selectReciter(RecitationReciter.abbasEmamJomeh);
+      expect(source.resolveCalls, 0);
+      expect(
+        engine.lastPlayedUrl,
+        'https://archive.org/download/Abbas-Jum3a/002.mp3',
+      );
+      expect(
+        controller.sourceAttribution,
+        'عباس إمام جمعة - المصدر: Archive.org',
       );
     });
   });
