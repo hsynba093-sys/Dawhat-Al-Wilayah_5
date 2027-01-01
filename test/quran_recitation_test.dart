@@ -1414,6 +1414,8 @@ void main() {
       expect(hasHalo('112:3'), isFalse);
 
       // عند ذهاب التطبيق للخلفية يتوقف التحديث البصري.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump();
       engine.emitPosition(const Duration(milliseconds: 13000));
@@ -1421,6 +1423,8 @@ void main() {
       expect(hasHalo('112:3'), isFalse);
 
       // عند العودة للواجهة تتم المزامنة فوراً مع الآية الثالثة.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(hasHalo('112:1'), isFalse);
