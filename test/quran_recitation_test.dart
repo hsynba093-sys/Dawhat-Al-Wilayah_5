@@ -4,10 +4,13 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:dawhat_alwilayah/core/theme/app_theme.dart';
+import 'package:dawhat_alwilayah/features/quran/quran_models.dart';
+import 'package:dawhat_alwilayah/features/quran/quran_reading_service.dart';
 import 'package:dawhat_alwilayah/features/quran/quran_recitation_background.dart';
 import 'package:dawhat_alwilayah/features/quran/quran_recitation_contracts.dart';
 import 'package:dawhat_alwilayah/features/quran/quran_recitation_controller.dart';
 import 'package:dawhat_alwilayah/features/quran/quran_recitation_sheet.dart';
+import 'package:dawhat_alwilayah/features/quran/quran_surah_detail_screen.dart';
 import 'package:dawhat_alwilayah/features/settings/settings_controller.dart';
 import 'package:dawhat_alwilayah/features/settings/settings_screen.dart';
 import 'package:dawhat_alwilayah/l10n/app_localizations.dart';
@@ -155,6 +158,32 @@ class _FakeRecitationSource implements QuranRecitationSource {
       return urlForSurah!(surahNumber);
     }
     return 'https://audio.example.com/surah/$surahNumber.mp3';
+  }
+}
+
+class _FakeTrackRecitationSource implements QuranRecitationTrackSource {
+  _FakeTrackRecitationSource(this._trackBuilder);
+
+  final Future<RecitationTrack> Function(int surahNumber) _trackBuilder;
+  int resolveCalls = 0;
+
+  @override
+  RecitationSourceInfo get info => const RecitationSourceInfo(
+        id: 'fake_track_source',
+        name: QuranFoundationRecitationSource.attributionText,
+        isEnabled: true,
+      );
+
+  @override
+  Future<String> resolveAudioUrl(int surahNumber) async {
+    final track = await resolveTrack(surahNumber);
+    return track.audioUrl;
+  }
+
+  @override
+  Future<RecitationTrack> resolveTrack(int surahNumber) {
+    resolveCalls++;
+    return _trackBuilder(surahNumber);
   }
 }
 
@@ -753,7 +782,7 @@ void main() {
   });
 
   group('SettingsScreen About', () {
-    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+47 في عن التطبيق',
+    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+48 في عن التطبيق',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final settings = SettingsController();
@@ -771,7 +800,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(attribution, findsOneWidget);
-      expect(find.textContaining('0.2.0+47'), findsOneWidget);
+      expect(find.textContaining('0.2.0+48'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -1035,6 +1064,369 @@ void main() {
           controller.dispose();
         }
       }
+    });
+  });
+
+  group('Ayah timestamp tracking', () {
+    test('يحلل timestamps بأمان ويتجاهل البسملة والسورة الخاطئة والعناصر غير الصالحة',
+        () {
+      final parsed = parseAyahTimestamps(
+        <Object?>[
+          <String, Object?>{
+            'verse_key': '2:0',
+            'timestamp_from': 0,
+            'timestamp_to': 4000,
+          },
+          <String, Object?>{
+            'verse_key': '2:2',
+            'timestamp_from': 9000,
+            'timestamp_to': 14000,
+          },
+          <String, Object?>{
+            'verse_key': '2:1',
+            'timestamp_from': 4200,
+            'timestamp_to': 9200,
+          },
+          <String, Object?>{
+            'verse_key': '3:1',
+            'timestamp_from': 0,
+            'timestamp_to': 5000,
+          },
+          <String, Object?>{
+            'verse_key': 'bad',
+            'timestamp_from': 0,
+            'timestamp_to': 5000,
+          },
+          <String, Object?>{
+            'verse_key': '2:3',
+            'timestamp_from': 15000,
+            'timestamp_to': 14000,
+          },
+          <String, Object?>{
+            'verse_key': '2:4',
+            'timestamp_from': -10,
+            'timestamp_to': 1000,
+          },
+          'not-a-map',
+          <String, Object?>{
+            'verse_key': '2:3',
+            'timestamp_from': 14500.0,
+            'timestamp_to': 19000.0,
+          },
+        ],
+        expectedSurahNumber: 2,
+      );
+
+      expect(parsed.length, 3);
+      expect(parsed[0].refKey, '2:1');
+      expect(parsed[0].timestampFromMs, 4200);
+      // تم قص التداخل البسيط بين 2:1 (9200) و2:2 (9000).
+      expect(parsed[0].timestampToMs, 9000);
+      expect(parsed[1].refKey, '2:2');
+      expect(parsed[1].timestampFromMs, 9000);
+      expect(parsed[1].timestampToMs, 14000);
+      expect(parsed[2].refKey, '2:3');
+      expect(parsed[2].timestampFromMs, 14500);
+      expect(parsed[2].timestampToMs, 19000);
+
+      // أثناء البسملة قبل أول آية لا تُظلل أي آية.
+      expect(findTimestampAtPositionMs(parsed, 0), isNull);
+      expect(findTimestampAtPositionMs(parsed, 4199), isNull);
+      expect(findTimestampAtPositionMs(parsed, 4200)?.refKey, '2:1');
+      expect(findTimestampAtPositionMs(parsed, 8999)?.refKey, '2:1');
+      expect(findTimestampAtPositionMs(parsed, 9000)?.refKey, '2:2');
+      // أثناء الفجوة بين الآية 2 و3.
+      expect(findTimestampAtPositionMs(parsed, 14200), isNull);
+      expect(findTimestampAtPositionMs(parsed, 14500)?.refKey, '2:3');
+      expect(findTimestampAtPositionMs(parsed, 19000), isNull);
+    });
+
+    test('يبحث ثنائياً بكفاءة ودقة في سورة طويلة (286 آية)', () {
+      final raw = List<Map<String, Object>>.generate(
+        286,
+        (i) => <String, Object>{
+          'verse_key': '2:${i + 1}',
+          'timestamp_from': i * 1000 + 500,
+          'timestamp_to': (i + 1) * 1000 + 500,
+        },
+      );
+      final parsed = parseAyahTimestamps(raw, expectedSurahNumber: 2);
+      expect(parsed.length, 286);
+      expect(findTimestampAtPositionMs(parsed, 499), isNull);
+      expect(findTimestampAtPositionMs(parsed, 500)?.ayahNumber, 1);
+      expect(findTimestampAtPositionMs(parsed, 150000)?.ayahNumber, 150);
+      expect(findTimestampAtPositionMs(parsed, 286499)?.ayahNumber, 286);
+      expect(findTimestampAtPositionMs(parsed, 286500), isNull);
+    });
+
+    test('resolveTrack يقرأ audio_url وtimestamps في طلب HTTP واحد ويعمل بلا تظليل عند غيابها',
+        () async {
+      var requestCount = 0;
+      final sourceWithTimestamps = QuranFoundationRecitationSource(
+        httpClientFactory: () => _FakeHttpClient((uri, req) async {
+          requestCount++;
+          return _FakeHttpClientResponse(
+            statusCode: 200,
+            body: jsonEncode(<String, Object>{
+              'audio_url': 'https://audio.qurancdn.com/abdulbasit/112.mp3',
+              'timestamps': <Map<String, Object>>[
+                <String, Object>{
+                  'verse_key': '112:1',
+                  'timestamp_from': 3500,
+                  'timestamp_to': 6000,
+                },
+              ],
+            }),
+          );
+        }),
+      );
+
+      final track = await sourceWithTimestamps.resolveTrack(112);
+      expect(requestCount, 1);
+      expect(track.audioUrl, 'https://audio.qurancdn.com/abdulbasit/112.mp3');
+      expect(track.timestamps.length, 1);
+      expect(track.timestamps.first.refKey, '112:1');
+
+      final sourceWithoutTimestamps = QuranFoundationRecitationSource(
+        httpClientFactory: () => _FakeHttpClient((uri, req) async {
+          return _FakeHttpClientResponse(
+            statusCode: 200,
+            body: jsonEncode(<String, Object>{
+              'audio_url': 'https://audio.qurancdn.com/abdulbasit/112.mp3',
+              'timestamps': 'invalid-type',
+            }),
+          );
+        }),
+      );
+
+      final fallbackTrack = await sourceWithoutTimestamps.resolveTrack(112);
+      expect(
+        fallbackTrack.audioUrl,
+        'https://audio.qurancdn.com/abdulbasit/112.mp3',
+      );
+      expect(fallbackTrack.timestamps, isEmpty);
+    });
+
+    test('يتتبع الآية الحالية ويجمد التحديث البصري في الخلفية ويزامن فور العودة أو السحب',
+        () async {
+      final source = _FakeTrackRecitationSource(
+        (surah) async => RecitationTrack(
+          audioUrl: 'https://audio.example.com/surah/$surah.mp3',
+          timestamps: const <AyahTimestamp>[
+            AyahTimestamp(
+              surahNumber: 112,
+              ayahNumber: 1,
+              timestampFromMs: 4000,
+              timestampToMs: 8000,
+            ),
+            AyahTimestamp(
+              surahNumber: 112,
+              ayahNumber: 2,
+              timestampFromMs: 8000,
+              timestampToMs: 12000,
+            ),
+            AyahTimestamp(
+              surahNumber: 112,
+              ayahNumber: 3,
+              timestampFromMs: 12000,
+              timestampToMs: 16000,
+            ),
+          ],
+        ),
+      );
+      final engine = _FakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 112,
+        surahName: 'الإخلاص',
+        source: source,
+        engine: engine,
+        autoAdvance: false,
+      );
+      final emittedRefs = <String?>[];
+      controller.activeAyahRefNotifier.addListener(() {
+        emittedRefs.add(controller.activeAyahRefNotifier.value);
+      });
+      addTearDown(controller.dispose);
+
+      await controller.play();
+      expect(source.resolveCalls, 1);
+
+      engine.emitDuration(const Duration(seconds: 20));
+      // البسملة قبل 4000ms: لا تظليل.
+      engine.emitPosition(const Duration(milliseconds: 1500));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, isNull);
+      expect(emittedRefs, isEmpty);
+
+      // عدة تحديثات داخل نفس الآية تطلق إشعاراً واحداً فقط.
+      engine.emitPosition(const Duration(milliseconds: 4200));
+      engine.emitPosition(const Duration(milliseconds: 5500));
+      engine.emitPosition(const Duration(milliseconds: 7900));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, '112:1');
+      expect(emittedRefs, <String?>['112:1']);
+
+      // إيقاف التحديث البصري في الخلفية مع استمرار تقدّم الموضع.
+      controller.setVisualTrackingEnabled(false);
+      engine.emitPosition(const Duration(milliseconds: 9500));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.playback.position, const Duration(milliseconds: 9500));
+      expect(controller.activeAyahRef, '112:1');
+      expect(emittedRefs, <String?>['112:1']);
+
+      // فور العودة للواجهة تتم المزامنة مع الآية الحالية.
+      controller.setVisualTrackingEnabled(true);
+      expect(controller.activeAyahRef, '112:2');
+      expect(emittedRefs, <String?>['112:1', '112:2']);
+
+      // السحب (seek) أثناء الإيقاف المؤقت يزامن الآية فوراً.
+      await controller.pause();
+      await controller.seek(const Duration(milliseconds: 13000));
+      expect(controller.activeAyahRef, '112:3');
+
+      // السحب إلى وقت البسملة يزيل التظليل.
+      await controller.seek(const Duration(milliseconds: 1000));
+      expect(controller.activeAyahRef, isNull);
+
+      // الإيقاف الكامل يزيل التظليل.
+      await controller.seek(const Duration(milliseconds: 9000));
+      expect(controller.activeAyahRef, '112:2');
+      await controller.stop();
+      expect(controller.activeAyahRef, isNull);
+    });
+
+    testWidgets('يظلل الآية الحالية بهالة هادئة دون تظليل أثناء البسملة ويتوقف في الخلفية',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      const readingService = QuranReadingService();
+      await readingService.savePreferences(
+        const QuranReadingPreferences(mode: QuranReadingMode.ayahByAyah),
+      );
+      final surah = QuranSurah(
+        number: 112,
+        name: 'الإخلاص',
+        ayahs: const <QuranAyah>[
+          QuranAyah(
+            surahNumber: 112,
+            ayahNumber: 1,
+            text: 'قُلْ هُوَ ٱللَّهُ أَحَدٌ',
+          ),
+          QuranAyah(
+            surahNumber: 112,
+            ayahNumber: 2,
+            text: 'ٱللَّهُ ٱلصَّمَدُ',
+          ),
+          QuranAyah(
+            surahNumber: 112,
+            ayahNumber: 3,
+            text: 'لَمْ يَلِدْ وَلَمْ يُولَدْ',
+          ),
+        ],
+        normalizedAyahs: const <String>[
+          'قل هو الله احد',
+          'الله الصمد',
+          'لم يلد ولم يولد',
+        ],
+      );
+      final source = _FakeTrackRecitationSource(
+        (_) async => const RecitationTrack(
+          audioUrl: 'https://audio.example.com/surah/112.mp3',
+          timestamps: <AyahTimestamp>[
+            AyahTimestamp(
+              surahNumber: 112,
+              ayahNumber: 1,
+              timestampFromMs: 4000,
+              timestampToMs: 8000,
+            ),
+            AyahTimestamp(
+              surahNumber: 112,
+              ayahNumber: 2,
+              timestampFromMs: 8000,
+              timestampToMs: 12000,
+            ),
+            AyahTimestamp(
+              surahNumber: 112,
+              ayahNumber: 3,
+              timestampFromMs: 12000,
+              timestampToMs: 16000,
+            ),
+          ],
+        ),
+      );
+      final engine = _FakeAudioEngine();
+
+      bool hasHalo(String refKey) {
+        final container = tester.widget<AnimatedContainer>(
+          find
+              .descendant(
+                of: find.byKey(ValueKey<String>('ayah_dwell_$refKey')),
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        final decoration = container.decoration as BoxDecoration?;
+        return decoration?.boxShadow?.isNotEmpty ?? false;
+      }
+
+      await tester.pumpWidget(
+        _wrapRtl(
+          QuranSurahDetailScreen(
+            surah: surah,
+            initialFavorite: false,
+            readingService: readingService,
+            recitationSource: source,
+            audioEngine: engine,
+            onWakelockChanged: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // فتح مشغّل التلاوة وبدء التشغيل.
+      await tester.tap(find.byIcon(Icons.headphones_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+      await tester.pumpAndSettle();
+
+      // إغلاق الورقة للتحقق من تظليل الآيات على الشاشة.
+      Navigator.of(tester.element(find.byType(RecitationPlayerSheet))).pop();
+      await tester.pumpAndSettle();
+
+      // وقت البسملة قبل 4000ms: لا هالة على أي آية.
+      engine.emitPosition(const Duration(milliseconds: 2000));
+      await tester.pumpAndSettle();
+      expect(hasHalo('112:1'), isFalse);
+      expect(hasHalo('112:2'), isFalse);
+      expect(hasHalo('112:3'), isFalse);
+
+      // الانتقال للآية الأولى.
+      engine.emitPosition(const Duration(milliseconds: 5000));
+      await tester.pumpAndSettle();
+      expect(hasHalo('112:1'), isTrue);
+      expect(hasHalo('112:2'), isFalse);
+      expect(hasHalo('112:3'), isFalse);
+
+      // الانتقال للآية الثانية.
+      engine.emitPosition(const Duration(milliseconds: 9000));
+      await tester.pumpAndSettle();
+      expect(hasHalo('112:1'), isFalse);
+      expect(hasHalo('112:2'), isTrue);
+      expect(hasHalo('112:3'), isFalse);
+
+      // عند ذهاب التطبيق للخلفية يتوقف التحديث البصري.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      engine.emitPosition(const Duration(milliseconds: 13000));
+      await tester.pumpAndSettle();
+      expect(hasHalo('112:3'), isFalse);
+
+      // عند العودة للواجهة تتم المزامنة فوراً مع الآية الثالثة.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(hasHalo('112:1'), isFalse);
+      expect(hasHalo('112:2'), isFalse);
+      expect(hasHalo('112:3'), isTrue);
+      expect(tester.takeException(), isNull);
     });
   });
 }

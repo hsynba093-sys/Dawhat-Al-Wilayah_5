@@ -56,8 +56,13 @@ class QuranRecitationController extends ChangeNotifier {
 
   Future<String?> Function(int surahNumber)? _onChangeSurah;
 
-  final Map<int, String> _urlCache = <int, String>{};
-  final Map<int, Future<String>> _inFlightResolves = <int, Future<String>>{};
+  final Map<int, RecitationTrack> _trackCache = <int, RecitationTrack>{};
+  final Map<int, Future<RecitationTrack>> _inFlightResolves =
+      <int, Future<RecitationTrack>>{};
+  List<AyahTimestamp> _currentTimestamps = const <AyahTimestamp>[];
+  final ValueNotifier<String?> activeAyahRefNotifier =
+      ValueNotifier<String?>(null);
+  bool _visualTrackingEnabled = true;
   int _surahNumber;
   String _surahName;
   RecitationPlaybackState _playback = RecitationPlaybackState.initial;
@@ -76,6 +81,9 @@ class QuranRecitationController extends ChangeNotifier {
   String get surahName => _surahName;
   QuranRecitationSource get source => _source;
   RecitationPlaybackState get playback => _playback;
+  List<AyahTimestamp> get currentTimestamps => _currentTimestamps;
+  String? get activeAyahRef => activeAyahRefNotifier.value;
+  bool get isVisualTrackingEnabled => _visualTrackingEnabled;
 
   bool get isSourceEnabled => _source.info.isEnabled;
   bool get isPlaying => _playback.status == RecitationPlaybackStatus.playing;
@@ -95,6 +103,39 @@ class QuranRecitationController extends ChangeNotifier {
     _onChangeSurah = callback;
   }
 
+  /// يفعّل أو يوقف التحديث البصري للآية الحالية (يُعطّل في الخلفية وتُعاد المزامنة فور العودة).
+  void setVisualTrackingEnabled(bool enabled) {
+    if (_disposed || _visualTrackingEnabled == enabled) {
+      return;
+    }
+    _visualTrackingEnabled = enabled;
+    if (enabled) {
+      _syncActiveAyahForCurrentPosition();
+    }
+  }
+
+  void _setActiveAyahRef(String? ref) {
+    if (_disposed || activeAyahRefNotifier.value == ref) {
+      return;
+    }
+    activeAyahRefNotifier.value = ref;
+  }
+
+  void _syncActiveAyahForCurrentPosition() {
+    if (_disposed || !_visualTrackingEnabled) {
+      return;
+    }
+    if (!isActive || _currentTimestamps.isEmpty) {
+      _setActiveAyahRef(null);
+      return;
+    }
+    final match = findTimestampAtPositionMs(
+      _currentTimestamps,
+      _playback.position.inMilliseconds,
+    );
+    _setActiveAyahRef(match?.refKey);
+  }
+
   void _safeNotify() {
     if (!_disposed) {
       notifyListeners();
@@ -110,6 +151,9 @@ class QuranRecitationController extends ChangeNotifier {
       return;
     }
     _playback = _playback.copyWith(position: clamped);
+    if (_visualTrackingEnabled && _currentTimestamps.isNotEmpty) {
+      _syncActiveAyahForCurrentPosition();
+    }
     _safeNotify();
   }
 
@@ -136,6 +180,7 @@ class QuranRecitationController extends ChangeNotifier {
       return;
     }
     _keepForegroundWhileLoading = false;
+    _setActiveAyahRef(null);
     _playback = _playback.copyWith(
       status: RecitationPlaybackStatus.idle,
       position: Duration.zero,
@@ -160,28 +205,38 @@ class QuranRecitationController extends ChangeNotifier {
     return RecitationErrorKind.unknown;
   }
 
-  Future<String> _resolveValidatedUrlOnce(int targetSurah) {
-    final cached = _urlCache[targetSurah];
+  Future<RecitationTrack> _resolveValidatedTrackOnce(int targetSurah) {
+    final cached = _trackCache[targetSurah];
     if (cached != null) {
-      return Future<String>.value(cached);
+      return Future<RecitationTrack>.value(cached);
     }
     final existing = _inFlightResolves[targetSurah];
     if (existing != null) {
       return existing;
     }
 
-    final future = _source.resolveAudioUrl(targetSurah).then((rawUrl) {
-      final validated = validateHttpsAudioUrl(rawUrl);
+    final Future<RecitationTrack> rawFuture = _source is QuranRecitationTrackSource
+        ? _source.resolveTrack(targetSurah)
+        : _source
+            .resolveAudioUrl(targetSurah)
+            .then((url) => RecitationTrack(audioUrl: url));
+
+    final future = rawFuture.then((track) {
+      final validated = validateHttpsAudioUrl(track.audioUrl);
       if (validated == null) {
         throw const RecitationException(
           RecitationErrorKind.invalidAudioUrl,
           'Non-HTTPS audio URL rejected',
         );
       }
+      final validatedTrack = RecitationTrack(
+        audioUrl: validated,
+        timestamps: track.timestamps,
+      );
       if (!_disposed) {
-        _urlCache[targetSurah] = validated;
+        _trackCache[targetSurah] = validatedTrack;
       }
-      return validated;
+      return validatedTrack;
     }).whenComplete(() {
       _inFlightResolves.remove(targetSurah);
     });
@@ -190,7 +245,7 @@ class QuranRecitationController extends ChangeNotifier {
     return future;
   }
 
-  Future<String> _resolveUrlWithRetry(int targetSurah, int opId) async {
+  Future<RecitationTrack> _resolveTrackWithRetry(int targetSurah, int opId) async {
     final maxAttempts = maxTransientRetries < 0 ? 1 : maxTransientRetries + 1;
     Object? lastError;
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
@@ -201,7 +256,7 @@ class QuranRecitationController extends ChangeNotifier {
         );
       }
       try {
-        return await _resolveValidatedUrlOnce(targetSurah);
+        return await _resolveValidatedTrackOnce(targetSurah);
       } catch (e) {
         lastError = e;
         final kind = _classifyError(e);
@@ -255,11 +310,11 @@ class QuranRecitationController extends ChangeNotifier {
       return;
     }
     final next = _surahNumber + 1;
-    if (_urlCache.containsKey(next) || _inFlightResolves.containsKey(next)) {
+    if (_trackCache.containsKey(next) || _inFlightResolves.containsKey(next)) {
       return;
     }
     unawaited(
-      _resolveValidatedUrlOnce(next).then<void>(
+      _resolveValidatedTrackOnce(next).then<void>(
         (_) {},
         onError: (Object error, StackTrace stackTrace) {
           // الجلب المسبق تحسين اختياري ولا يؤثر على حالة السورة الحالية.
@@ -323,6 +378,7 @@ class QuranRecitationController extends ChangeNotifier {
           status: RecitationPlaybackStatus.playing,
           errorKind: RecitationErrorKind.none,
         );
+        _syncActiveAyahForCurrentPosition();
         _safeNotify();
         _prefetchNextSurahIfEnabled();
       } catch (e) {
@@ -347,7 +403,9 @@ class QuranRecitationController extends ChangeNotifier {
     if (_disposed) {
       return;
     }
-    _urlCache.remove(_surahNumber);
+    _trackCache.remove(_surahNumber);
+    _currentTimestamps = const <AyahTimestamp>[];
+    _setActiveAyahRef(null);
     _hasLoadedCurrentUrl = false;
     _resumeAfterInterruption = false;
     await _loadAndPlayCurrentSurah();
@@ -386,12 +444,13 @@ class QuranRecitationController extends ChangeNotifier {
         return;
       }
 
-      final url = await _resolveUrlWithRetry(targetSurah, opId);
+      final track = await _resolveTrackWithRetry(targetSurah, opId);
       if (_disposed || opId != _loadOpId || _surahNumber != targetSurah) {
         return;
       }
 
-      await _playUrlWithRetry(url, targetSurah, opId);
+      _currentTimestamps = track.timestamps;
+      await _playUrlWithRetry(track.audioUrl, targetSurah, opId);
       if (_disposed || opId != _loadOpId || _surahNumber != targetSurah) {
         return;
       }
@@ -402,13 +461,16 @@ class QuranRecitationController extends ChangeNotifier {
         status: RecitationPlaybackStatus.playing,
         errorKind: RecitationErrorKind.none,
       );
+      _syncActiveAyahForCurrentPosition();
       _safeNotify();
       _prefetchNextSurahIfEnabled();
     } catch (e) {
       if (_disposed || opId != _loadOpId) {
         return;
       }
-      _urlCache.remove(targetSurah);
+      _trackCache.remove(targetSurah);
+      _currentTimestamps = const <AyahTimestamp>[];
+      _setActiveAyahRef(null);
       _hasLoadedCurrentUrl = false;
       _keepForegroundWhileLoading = false;
       _playback = _playback.copyWith(
@@ -521,6 +583,7 @@ class QuranRecitationController extends ChangeNotifier {
     _hasLoadedCurrentUrl = false;
     _resumeAfterInterruption = false;
     _keepForegroundWhileLoading = false;
+    _setActiveAyahRef(null);
     _playback = RecitationPlaybackState.initial;
     _safeNotify();
     try {
@@ -547,6 +610,7 @@ class QuranRecitationController extends ChangeNotifier {
       target = _playback.duration;
     }
     _playback = _playback.copyWith(position: target);
+    _syncActiveAyahForCurrentPosition();
     _safeNotify();
     try {
       await _engine.seek(target);
@@ -622,6 +686,8 @@ class QuranRecitationController extends ChangeNotifier {
     _surahName = surahName != null && surahName.trim().isNotEmpty
         ? surahName.trim()
         : QuranSurahNames.nameFor(clamped);
+    _currentTimestamps = const <AyahTimestamp>[];
+    _setActiveAyahRef(null);
     _hasLoadedCurrentUrl = false;
     _resumeAfterInterruption = false;
 
@@ -675,6 +741,7 @@ class QuranRecitationController extends ChangeNotifier {
     unawaited(_positionSub?.cancel());
     unawaited(_durationSub?.cancel());
     unawaited(_completeSub?.cancel());
+    activeAyahRefNotifier.dispose();
     unawaited(_engine.dispose());
     super.dispose();
   }

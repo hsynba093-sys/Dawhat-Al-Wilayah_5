@@ -204,7 +204,18 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
 
   // متحكم هيكل مشغل التلاوة (يُنشأ عند الطلب لتوفير الذاكرة)
   QuranRecitationController? _recitationController;
+  QuranRecitationController? _trackedRecitationController;
   bool _ownsRecitationController = false;
+  final _RecitationAyahHighlightRegistry _recitationHighlightRegistry =
+      _RecitationAyahHighlightRegistry();
+  final ValueNotifier<String?> _recitationActiveAyahNotifier =
+      ValueNotifier<String?>(null);
+  bool _recitationAutoScrollPaused = false;
+  bool _isUserDraggingScroll = false;
+  Timer? _recitationAutoScrollResumeTimer;
+  int _recitationScrollAttempts = 0;
+  String? _pendingRecitationScrollRef;
+  static const Duration _recitationAutoScrollResumeDelay = Duration(seconds: 6);
 
   @override
   void initState() {
@@ -536,10 +547,17 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
       _setWakelock(true);
       _sessionStart ??= DateTime.now();
       _scheduleVisibilityCheck();
+      final tracked = _trackedRecitationController;
+      if (tracked != null) {
+        tracked.setVisualTrackingEnabled(true);
+        _syncRecitationHighlightFromController(allowAutoScroll: true);
+      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       _isAppResumed = false;
+      _pendingRecitationScrollRef = null;
+      _trackedRecitationController?.setVisualTrackingEnabled(false);
       _cancelAllDwellTimers();
       _stopAutoScroll();
       _setWakelock(false);
@@ -612,6 +630,11 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
         targetAyah: _highlightedAyahNumber ?? widget.initialAyahNumber,
       );
     });
+
+    final activeRecitation = QuranRecitationService.instance.activeController;
+    if (activeRecitation != null) {
+      _attachRecitationTracking(activeRecitation);
+    }
 
     if (_isContinuousMode) {
       _scheduleEnsureContinuousTargetVisible();
@@ -2113,24 +2136,207 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
     return null;
   }
 
+  void _attachRecitationTracking(QuranRecitationController controller) {
+    if (_trackedRecitationController == controller) {
+      controller.setVisualTrackingEnabled(_isAppResumed);
+      _syncRecitationHighlightFromController(allowAutoScroll: true);
+      return;
+    }
+    _trackedRecitationController?.activeAyahRefNotifier
+        .removeListener(_onRecitationActiveAyahChanged);
+    _trackedRecitationController = controller;
+    controller.activeAyahRefNotifier
+        .addListener(_onRecitationActiveAyahChanged);
+    controller.setVisualTrackingEnabled(_isAppResumed);
+    _syncRecitationHighlightFromController(allowAutoScroll: true);
+  }
+
+  void _detachRecitationTracking() {
+    final prev = _trackedRecitationController;
+    if (prev != null) {
+      prev.activeAyahRefNotifier.removeListener(_onRecitationActiveAyahChanged);
+      prev.setVisualTrackingEnabled(false);
+    }
+    _trackedRecitationController = null;
+    _pendingRecitationScrollRef = null;
+    _recitationAutoScrollResumeTimer?.cancel();
+    _recitationAutoScrollResumeTimer = null;
+    _recitationHighlightRegistry.setActiveRef(null);
+    _recitationActiveAyahNotifier.value = null;
+  }
+
+  void _onRecitationActiveAyahChanged() {
+    _syncRecitationHighlightFromController(allowAutoScroll: true);
+  }
+
+  void _syncRecitationHighlightFromController({
+    required bool allowAutoScroll,
+  }) {
+    if (!mounted) {
+      return;
+    }
+    final nextRef = _isAppResumed
+        ? _trackedRecitationController?.activeAyahRef
+        : null;
+    _recitationHighlightRegistry.setActiveRef(nextRef);
+    if (_recitationActiveAyahNotifier.value != nextRef) {
+      _recitationActiveAyahNotifier.value = nextRef;
+    }
+    if (allowAutoScroll &&
+        nextRef != null &&
+        _isAppResumed &&
+        !_recitationAutoScrollPaused &&
+        !_isUserDraggingScroll &&
+        _normalizedQuery.isEmpty) {
+      _scrollToRecitationAyah(nextRef);
+    }
+  }
+
+  void _pauseRecitationAutoScroll() {
+    _recitationAutoScrollPaused = true;
+    _pendingRecitationScrollRef = null;
+    _scheduleRecitationAutoScrollResume();
+  }
+
+  void _scheduleRecitationAutoScrollResume() {
+    _recitationAutoScrollResumeTimer?.cancel();
+    _recitationAutoScrollResumeTimer = Timer(
+      _recitationAutoScrollResumeDelay,
+      () {
+        if (!mounted || _isUserDraggingScroll) {
+          return;
+        }
+        _recitationAutoScrollPaused = false;
+        final activeRef = _trackedRecitationController?.activeAyahRef;
+        if (activeRef != null && _isAppResumed && _normalizedQuery.isEmpty) {
+          _scrollToRecitationAyah(activeRef);
+        }
+      },
+    );
+  }
+
+  void _scrollToRecitationAyah(String refKey) {
+    final parsed = QuranAyahRef.parse(refKey);
+    if (parsed == null) {
+      return;
+    }
+    if (_isContinuousMode) {
+      final pageNum = _metadata.pageForAyah(
+        parsed.surahNumber,
+        parsed.ayahNumber,
+      );
+      if (pageNum == null) {
+        return;
+      }
+      final mountedPage = _mountedPageItems[pageNum];
+      if (mountedPage != null) {
+        final renderObj = mountedPage.context.findRenderObject();
+        if (renderObj is RenderBox && renderObj.attached) {
+          Scrollable.ensureVisible(
+            mountedPage.context,
+            alignment: 0.08,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          );
+          return;
+        }
+      }
+      _pendingRecitationScrollRef = refKey;
+      final pages = _metadata.pageStarts;
+      final idx = pages.indexWhere((p) => p.number == pageNum);
+      if (idx >= 0) {
+        _prepareContinuousTarget(
+          targetPage: pageNum,
+          targetAyah: parsed.ayahNumber,
+        );
+        if (mounted) {
+          setState(() {
+            _anchorPageIndex = idx;
+            _continuousViewEpoch += 1;
+          });
+        }
+      }
+      return;
+    }
+
+    if (parsed.surahNumber != _currentSurah.number) {
+      return;
+    }
+    _pendingRecitationScrollRef = refKey;
+    _recitationScrollAttempts = 0;
+    _attemptEnsureRecitationAyahVisible(parsed.ayahNumber, refKey);
+  }
+
+  void _attemptEnsureRecitationAyahVisible(int ayahNumber, String refKey) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_isAppResumed ||
+          _recitationAutoScrollPaused ||
+          _isUserDraggingScroll ||
+          _pendingRecitationScrollRef != refKey ||
+          !_scrollController.hasClients) {
+        return;
+      }
+      final mountedItem = _mountedAyahItems[refKey];
+      if (mountedItem != null) {
+        final renderObj = mountedItem.context.findRenderObject();
+        if (renderObj is RenderBox && renderObj.attached) {
+          _pendingRecitationScrollRef = null;
+          Scrollable.ensureVisible(
+            mountedItem.context,
+            alignment: 0.25,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          );
+          return;
+        }
+      }
+      if (_recitationScrollAttempts >= 3) {
+        _pendingRecitationScrollRef = null;
+        return;
+      }
+      final targetIndex =
+          _visibleAyahs.indexWhere((a) => a.ayahNumber == ayahNumber);
+      if (targetIndex < 0) {
+        _pendingRecitationScrollRef = null;
+        return;
+      }
+      _recitationScrollAttempts += 1;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      final total = _visibleAyahs.length;
+      final ratioEstimate =
+          total > 1 ? (targetIndex / total) * maxExtent : 0.0;
+      final estimate = (_recitationScrollAttempts == 1
+              ? targetIndex * _estimatedAyahExtent * _fontScale
+              : ratioEstimate)
+          .clamp(0.0, maxExtent);
+      _scrollController.jumpTo(estimate);
+      _attemptEnsureRecitationAyahVisible(ayahNumber, refKey);
+    });
+  }
+
   Future<QuranRecitationController> _ensureRecitationController() async {
     final existing = _recitationController;
     if (existing != null) {
       existing.attachScreenSurahSync(
         _allSurahs.isNotEmpty ? _onRecitationChangeSurah : null,
       );
+      _attachRecitationTracking(existing);
       return existing;
     }
 
     if (widget.recitationSource != null || widget.audioEngine != null) {
       _ownsRecitationController = true;
-      return _recitationController = QuranRecitationController(
+      final local = QuranRecitationController(
         surahNumber: _currentSurah.number,
         surahName: _currentSurah.name,
         source: widget.recitationSource,
         engine: widget.audioEngine,
         onChangeSurah: _allSurahs.isNotEmpty ? _onRecitationChangeSurah : null,
       );
+      _recitationController = local;
+      _attachRecitationTracking(local);
+      return local;
     }
 
     final shared = await QuranRecitationService.instance.ensureController(
@@ -2142,6 +2348,7 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
     );
     _ownsRecitationController = false;
     _recitationController = shared;
+    _attachRecitationTracking(shared);
     return shared;
   }
 
@@ -2244,6 +2451,7 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
         );
       }
     }
+    _detachRecitationTracking();
     _recitationController?.attachScreenSurahSync(null);
     if (_ownsRecitationController) {
       _recitationController?.dispose();
@@ -2255,6 +2463,7 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
     _pageScrollController.dispose();
     _searchController.dispose();
     _selectedAyahRefs.dispose();
+    _recitationActiveAyahNotifier.dispose();
     super.dispose();
   }
 
@@ -2474,6 +2683,9 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
                   memorizationMode: _memorizationMode,
                   revealedAyahs: _revealedAyahs,
                   selectedAyahRefsNotifier: _selectedAyahRefs,
+                  activeRecitationAyahRefNotifier:
+                      _recitationActiveAyahNotifier,
+                  isDark: _prefs.background == QuranReadingBackground.dark,
                   onAyahTap: onAyahTap,
                   onAyahLongPress: _showAyahActionSheet,
                 ),
@@ -2972,15 +3184,22 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
                     ),
                   ),
                 Expanded(
-                  child: NotificationListener<ScrollStartNotification>(
+                  child: NotificationListener<ScrollNotification>(
                     onNotification: (notification) {
-                      if (_autoScrollActive &&
+                      if (notification is ScrollStartNotification &&
                           notification.dragDetails != null) {
-                        _stopAutoScroll();
-                      }
-                      if (_isJumpingToTargetPage &&
-                          notification.dragDetails != null) {
-                        _cancelPageJump();
+                        _isUserDraggingScroll = true;
+                        _pauseRecitationAutoScroll();
+                        if (_autoScrollActive) {
+                          _stopAutoScroll();
+                        }
+                        if (_isJumpingToTargetPage) {
+                          _cancelPageJump();
+                        }
+                      } else if (notification is ScrollEndNotification &&
+                          _isUserDraggingScroll) {
+                        _isUserDraggingScroll = false;
+                        _scheduleRecitationAutoScrollResume();
                       }
                       return false;
                     },
@@ -3160,52 +3379,23 @@ class _QuranSurahDetailScreenState extends State<QuranSurahDetailScreen>
                                         ),
                                         onUnmounted: _unmountAyahItem,
                                         child: RepaintBoundary(
-                                          child: ValueListenableBuilder<Set<String>>(
-                                            valueListenable: _selectedAyahRefs,
-                                            builder: (ctx, selectedRefs, cardContent) {
-                                              final isSelected =
-                                                  selectedRefs.contains(ayah.refKey);
-                                              final isSelecting =
-                                                  selectedRefs.isNotEmpty;
-                                              final effectiveBorder = isSelected
-                                                  ? palette.primary
-                                                  : borderColor;
-                                              final effectiveBg = isSelected
-                                                  ? palette.primarySoft
-                                                  : bgColor;
-                                              return GestureDetector(
-                                                behavior: HitTestBehavior.opaque,
-                                                onLongPress: () =>
-                                                    _showAyahActionSheet(ayah),
-                                                onTap: isSelecting
-                                                    ? () => _toggleAyahSelection(ayah)
-                                                    : null,
-                                                child: Container(
-                                                  key: isTarget ? _targetAyahKey : null,
-                                                  margin: const EdgeInsets.only(
-                                                    bottom: AppSpacing.sm,
-                                                  ),
-                                                  padding: const EdgeInsets.all(
-                                                    AppSpacing.md,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: effectiveBg,
-                                                    borderRadius: BorderRadius.circular(
-                                                      AppRadii.md,
-                                                    ),
-                                                    border: Border.all(
-                                                      color: effectiveBorder,
-                                                      width: (isSelected ||
-                                                              isTarget ||
-                                                              isObligatorySajda)
-                                                          ? 1.5
-                                                          : 1.0,
-                                                    ),
-                                                  ),
-                                                  child: cardContent,
-                                                ),
-                                              );
-                                            },
+                                          child: _RecitationAyahHighlightCard(
+                                            refKey: ayah.refKey,
+                                            registry: _recitationHighlightRegistry,
+                                            selectedAyahRefsNotifier:
+                                                _selectedAyahRefs,
+                                            palette: palette,
+                                            isDark: isDark,
+                                            isTarget: isTarget,
+                                            targetKey:
+                                                isTarget ? _targetAyahKey : null,
+                                            isObligatorySajda: isObligatorySajda,
+                                            defaultBorderColor: borderColor,
+                                            defaultBgColor: bgColor,
+                                            onLongPress: () =>
+                                                _showAyahActionSheet(ayah),
+                                            onToggleSelection: () =>
+                                                _toggleAyahSelection(ayah),
                                             child: Column(
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.stretch,
@@ -3917,6 +4107,201 @@ class _BasmalaOrnamentWing extends StatelessWidget {
   }
 }
 
+/// سجل خفيف لمُخطِرات التظليل لكل آية ظاهرة فقط، بحيث يُعاد رسم الآيتين
+/// القديمة والجديدة فقط عند تغيّر الآية أثناء التلاوة.
+class _RecitationAyahHighlightRegistry {
+  final Map<String, ({ValueNotifier<bool> notifier, int refCount})> _entries =
+      <String, ({ValueNotifier<bool> notifier, int refCount})>{};
+  String? _activeRef;
+
+  ValueNotifier<bool> acquire(String refKey) {
+    final existing = _entries[refKey];
+    if (existing != null) {
+      _entries[refKey] = (
+        notifier: existing.notifier,
+        refCount: existing.refCount + 1,
+      );
+      return existing.notifier;
+    }
+    final notifier = ValueNotifier<bool>(refKey == _activeRef);
+    _entries[refKey] = (notifier: notifier, refCount: 1);
+    return notifier;
+  }
+
+  void release(String refKey) {
+    final existing = _entries[refKey];
+    if (existing == null) {
+      return;
+    }
+    if (existing.refCount <= 1) {
+      _entries.remove(refKey);
+      existing.notifier.dispose();
+    } else {
+      _entries[refKey] = (
+        notifier: existing.notifier,
+        refCount: existing.refCount - 1,
+      );
+    }
+  }
+
+  void setActiveRef(String? nextRef) {
+    if (_activeRef == nextRef) {
+      return;
+    }
+    final prevRef = _activeRef;
+    _activeRef = nextRef;
+    if (prevRef != null) {
+      _entries[prevRef]?.notifier.value = false;
+    }
+    if (nextRef != null) {
+      _entries[nextRef]?.notifier.value = true;
+    }
+  }
+}
+
+/// غلاف بطاقة الآية يراقب مُخطِر الآية نفسها فقط دون إعادة بناء بقية الآيات
+/// أو نص الآية والخط.
+class _RecitationAyahHighlightCard extends StatefulWidget {
+  const _RecitationAyahHighlightCard({
+    required this.refKey,
+    required this.registry,
+    required this.selectedAyahRefsNotifier,
+    required this.palette,
+    required this.isDark,
+    required this.isTarget,
+    required this.targetKey,
+    required this.isObligatorySajda,
+    required this.defaultBorderColor,
+    required this.defaultBgColor,
+    required this.onLongPress,
+    required this.onToggleSelection,
+    required this.child,
+  });
+
+  final String refKey;
+  final _RecitationAyahHighlightRegistry registry;
+  final ValueNotifier<Set<String>> selectedAyahRefsNotifier;
+  final AppPalette palette;
+  final bool isDark;
+  final bool isTarget;
+  final GlobalKey? targetKey;
+  final bool isObligatorySajda;
+  final Color defaultBorderColor;
+  final Color defaultBgColor;
+  final VoidCallback onLongPress;
+  final VoidCallback onToggleSelection;
+  final Widget child;
+
+  @override
+  State<_RecitationAyahHighlightCard> createState() =>
+      _RecitationAyahHighlightCardState();
+}
+
+class _RecitationAyahHighlightCardState
+    extends State<_RecitationAyahHighlightCard> {
+  late ValueNotifier<bool> _isRecitingNotifier;
+  bool _isReciting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _isRecitingNotifier = widget.registry.acquire(widget.refKey);
+    _isReciting = _isRecitingNotifier.value;
+    _isRecitingNotifier.addListener(_onRecitingChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RecitationAyahHighlightCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refKey != widget.refKey ||
+        oldWidget.registry != widget.registry) {
+      _isRecitingNotifier.removeListener(_onRecitingChanged);
+      oldWidget.registry.release(oldWidget.refKey);
+      _isRecitingNotifier = widget.registry.acquire(widget.refKey);
+      _isReciting = _isRecitingNotifier.value;
+      _isRecitingNotifier.addListener(_onRecitingChanged);
+    }
+  }
+
+  void _onRecitingChanged() {
+    final next = _isRecitingNotifier.value;
+    if (next != _isReciting && mounted) {
+      setState(() {
+        _isReciting = next;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _isRecitingNotifier.removeListener(_onRecitingChanged);
+    widget.registry.release(widget.refKey);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final isReciting = _isReciting;
+    return ValueListenableBuilder<Set<String>>(
+      valueListenable: widget.selectedAyahRefsNotifier,
+      builder: (context, selectedRefs, cardContent) {
+        final isSelected = selectedRefs.contains(widget.refKey);
+        final isSelecting = selectedRefs.isNotEmpty;
+        final effectiveBorder = isSelected
+            ? palette.primary
+            : widget.isObligatorySajda
+                ? widget.defaultBorderColor
+                : isReciting
+                    ? palette.primary.withAlpha(widget.isDark ? 150 : 115)
+                    : widget.defaultBorderColor;
+        final effectiveBg = isSelected
+            ? palette.primarySoft
+            : isReciting
+                ? palette.primary.withAlpha(widget.isDark ? 42 : 22)
+                : widget.defaultBgColor;
+        final haloShadow = (isReciting && !isSelected)
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: palette.primary.withAlpha(widget.isDark ? 56 : 28),
+                  blurRadius: widget.isDark ? 14 : 12,
+                  spreadRadius: 1,
+                ),
+              ]
+            : null;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onLongPress: widget.onLongPress,
+          onTap: isSelecting ? widget.onToggleSelection : null,
+          child: AnimatedContainer(
+            key: widget.targetKey,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              color: effectiveBg,
+              borderRadius: BorderRadius.circular(AppRadii.md),
+              border: Border.all(
+                color: effectiveBorder,
+                width: (isSelected ||
+                        widget.isTarget ||
+                        isReciting ||
+                        widget.isObligatorySajda)
+                    ? 1.5
+                    : 1.0,
+              ),
+              boxShadow: haloShadow,
+            ),
+            child: cardContent,
+          ),
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
+
 /// كتلة نص متصلة لصفحة المصحف تربط كل آية وعلامتها بمستقبل نقر لفتح
 /// نافذة الملاحظة الشخصية نفسها مع التخلص الآمن من جميع المستقبلات عند الإغلاق.
 class _ContinuousPageTextBlock extends StatefulWidget {
@@ -3930,6 +4315,8 @@ class _ContinuousPageTextBlock extends StatefulWidget {
     this.memorizationMode = false,
     this.revealedAyahs = const <String>{},
     required this.selectedAyahRefsNotifier,
+    this.activeRecitationAyahRefNotifier,
+    this.isDark = false,
     required this.onAyahTap,
     required this.onAyahLongPress,
   });
@@ -3943,6 +4330,8 @@ class _ContinuousPageTextBlock extends StatefulWidget {
   final bool memorizationMode;
   final Set<String> revealedAyahs;
   final ValueNotifier<Set<String>> selectedAyahRefsNotifier;
+  final ValueNotifier<String?>? activeRecitationAyahRefNotifier;
+  final bool isDark;
   final ValueChanged<QuranAyah> onAyahTap;
   final ValueChanged<QuranAyah> onAyahLongPress;
 
@@ -3954,21 +4343,56 @@ class _ContinuousPageTextBlock extends StatefulWidget {
 class _ContinuousPageTextBlockState extends State<_ContinuousPageTextBlock> {
   final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
   final GlobalKey _textKey = GlobalKey();
+  final Set<String> _ayahRefSet = <String>{};
+  String? _activeRecitationRefInBlock;
   List<({int start, int end, QuranAyah ayah})> _spanRanges =
       const <({int start, int end, QuranAyah ayah})>[];
 
   @override
   void initState() {
     super.initState();
+    _rebuildAyahRefSet();
     _rebuildRecognizers();
+    widget.activeRecitationAyahRefNotifier
+        ?.addListener(_onRecitationAyahChanged);
+    _activeRecitationRefInBlock = _resolveRelevantRecitationRef();
   }
 
   @override
   void didUpdateWidget(covariant _ContinuousPageTextBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeRecitationAyahRefNotifier !=
+        widget.activeRecitationAyahRefNotifier) {
+      oldWidget.activeRecitationAyahRefNotifier
+          ?.removeListener(_onRecitationAyahChanged);
+      widget.activeRecitationAyahRefNotifier
+          ?.addListener(_onRecitationAyahChanged);
+    }
     if (!_hasSameAyahs(oldWidget.ayahs, widget.ayahs)) {
       _disposeRecognizers();
+      _rebuildAyahRefSet();
       _rebuildRecognizers();
+    }
+    _activeRecitationRefInBlock = _resolveRelevantRecitationRef();
+  }
+
+  void _rebuildAyahRefSet() {
+    _ayahRefSet
+      ..clear()
+      ..addAll(widget.ayahs.map((a) => a.refKey));
+  }
+
+  String? _resolveRelevantRecitationRef() {
+    final next = widget.activeRecitationAyahRefNotifier?.value;
+    return (next != null && _ayahRefSet.contains(next)) ? next : null;
+  }
+
+  void _onRecitationAyahChanged() {
+    final relevant = _resolveRelevantRecitationRef();
+    if (relevant != _activeRecitationRefInBlock && mounted) {
+      setState(() {
+        _activeRecitationRefInBlock = relevant;
+      });
     }
   }
 
@@ -4038,6 +4462,8 @@ class _ContinuousPageTextBlockState extends State<_ContinuousPageTextBlock> {
 
   @override
   void dispose() {
+    widget.activeRecitationAyahRefNotifier
+        ?.removeListener(_onRecitationAyahChanged);
     _disposeRecognizers();
     super.dispose();
   }
@@ -4047,6 +4473,8 @@ class _ContinuousPageTextBlockState extends State<_ContinuousPageTextBlock> {
     final l10n = context.l10n;
     final palette = widget.palette;
     final ayahStyle = widget.ayahStyle;
+    final recitationHaloColor =
+        palette.primary.withAlpha(widget.isDark ? 58 : 34);
 
     return ValueListenableBuilder<Set<String>>(
       valueListenable: widget.selectedAyahRefsNotifier,
@@ -4066,6 +4494,7 @@ class _ContinuousPageTextBlockState extends State<_ContinuousPageTextBlock> {
           final isHidden = widget.memorizationMode &&
               !widget.revealedAyahs.contains(ayah.refKey);
           final isSelected = selectedRefs.contains(ayah.refKey);
+          final isReciting = _activeRecitationRefInBlock == ayah.refKey;
           final recognizer = _recognizers[i];
 
           final displayText = (i == 0 && widget.firstAyahDisplayText != null)
@@ -4079,7 +4508,9 @@ class _ContinuousPageTextBlockState extends State<_ContinuousPageTextBlock> {
           cursor += renderedBody.length + markerText.length;
           nextRanges.add((start: start, end: cursor, ayah: ayah));
 
-          final highlightBg = isSelected ? palette.primarySoft : null;
+          final highlightBg = isSelected
+              ? palette.primarySoft
+              : (isReciting ? recitationHaloColor : null);
 
           spans.add(
             TextSpan(

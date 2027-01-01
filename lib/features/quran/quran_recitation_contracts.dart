@@ -101,6 +101,158 @@ String? validateHttpsAudioUrl(Object? raw) {
   return uri.toString();
 }
 
+/// توقيت آية واحدة بالملي ثانية داخل ملف صوتي لسورة كاملة.
+class AyahTimestamp {
+  const AyahTimestamp({
+    required this.surahNumber,
+    required this.ayahNumber,
+    required this.timestampFromMs,
+    required this.timestampToMs,
+  });
+
+  final int surahNumber;
+  final int ayahNumber;
+  final int timestampFromMs;
+  final int timestampToMs;
+
+  String get refKey => '$surahNumber:$ayahNumber';
+}
+
+/// نتيجة طلب رابط التلاوة مع مصفوفة توقيتات الآيات الاختيارية (إن توفرت وصحّت).
+class RecitationTrack {
+  const RecitationTrack({
+    required this.audioUrl,
+    this.timestamps = const <AyahTimestamp>[],
+  });
+
+  final String audioUrl;
+  final List<AyahTimestamp> timestamps;
+
+  bool get hasTimestamps => timestamps.isNotEmpty;
+}
+
+final RegExp _verseKeyPattern = RegExp(r'^(\d{1,3}):(\d{1,3})$');
+
+/// يحلل مصفوفة `timestamps` القادمة من `swift-api` بأمان:
+/// - يقبل فقط العناصر الصالحة للسورة المطلوبة وبـ `ayah >= 1` (لتجاهل البسملة `S:0`).
+/// - يتحقق من أن القيم الرقمية محدودة وغير سالبة وأن `timestamp_to > timestamp_from`.
+/// - يرتّب العناصر تصاعدياً ويعالج أي تداخل بسيط لضمان دقة البحث الثنائي O(log n).
+List<AyahTimestamp> parseAyahTimestamps(
+  Object? raw, {
+  required int expectedSurahNumber,
+  int maxItems = 300,
+}) {
+  if (raw is! List<Object?> || raw.isEmpty || expectedSurahNumber < 1 || expectedSurahNumber > 114) {
+    return const <AyahTimestamp>[];
+  }
+
+  final limit = raw.length < maxItems ? raw.length : maxItems;
+  final collected = <AyahTimestamp>[];
+
+  for (var i = 0; i < limit; i++) {
+    final entry = raw[i];
+    if (entry is! Map<Object?, Object?>) {
+      continue;
+    }
+    final rawKey = entry['verse_key'];
+    final rawFrom = entry['timestamp_from'];
+    final rawTo = entry['timestamp_to'];
+    if (rawKey is! String || rawFrom is! num || rawTo is! num) {
+      continue;
+    }
+    if (!rawFrom.isFinite || !rawTo.isFinite) {
+      continue;
+    }
+    final match = _verseKeyPattern.firstMatch(rawKey.trim());
+    if (match == null) {
+      continue;
+    }
+    final surah = int.tryParse(match.group(1)!);
+    final ayah = int.tryParse(match.group(2)!);
+    if (surah != expectedSurahNumber || ayah == null || ayah < 1) {
+      continue;
+    }
+    final fromMs = rawFrom.round();
+    final toMs = rawTo.round();
+    if (fromMs < 0 || toMs <= fromMs) {
+      continue;
+    }
+    collected.add(
+      AyahTimestamp(
+        surahNumber: expectedSurahNumber,
+        ayahNumber: ayah,
+        timestampFromMs: fromMs,
+        timestampToMs: toMs,
+      ),
+    );
+  }
+
+  if (collected.isEmpty) {
+    return const <AyahTimestamp>[];
+  }
+
+  collected.sort((a, b) {
+    final cmp = a.timestampFromMs.compareTo(b.timestampFromMs);
+    if (cmp != 0) {
+      return cmp;
+    }
+    final endCmp = a.timestampToMs.compareTo(b.timestampToMs);
+    if (endCmp != 0) {
+      return endCmp;
+    }
+    return a.ayahNumber.compareTo(b.ayahNumber);
+  });
+
+  // إزالة أي تداخل لضمان فترات تصاعدية صارمة متوافقة مع البحث الثنائي [from, to).
+  final normalized = <AyahTimestamp>[];
+  for (final item in collected) {
+    if (normalized.isEmpty) {
+      normalized.add(item);
+      continue;
+    }
+    final prev = normalized.last;
+    if (item.timestampFromMs < prev.timestampToMs) {
+      if (item.timestampFromMs <= prev.timestampFromMs) {
+        continue;
+      }
+      normalized[normalized.length - 1] = AyahTimestamp(
+        surahNumber: prev.surahNumber,
+        ayahNumber: prev.ayahNumber,
+        timestampFromMs: prev.timestampFromMs,
+        timestampToMs: item.timestampFromMs,
+      );
+    }
+    normalized.add(item);
+  }
+
+  return List<AyahTimestamp>.unmodifiable(normalized);
+}
+
+/// بحث ثنائي O(log n) لإيجاد توقيت الآية الموافق للموضع الحالي بالملي ثانية.
+/// يعيد `null` أثناء البسملة/السكون أو خارج النطاق.
+AyahTimestamp? findTimestampAtPositionMs(
+  List<AyahTimestamp> sortedTimestamps,
+  int positionMs,
+) {
+  if (sortedTimestamps.isEmpty || positionMs < 0) {
+    return null;
+  }
+  var low = 0;
+  var high = sortedTimestamps.length - 1;
+  while (low <= high) {
+    final mid = low + ((high - low) >> 1);
+    final item = sortedTimestamps[mid];
+    if (positionMs < item.timestampFromMs) {
+      high = mid - 1;
+    } else if (positionMs >= item.timestampToMs) {
+      low = mid + 1;
+    } else {
+      return item;
+    }
+  }
+  return null;
+}
+
 /// واجهة مصدر التلاوة الذي يجلب رابط الصوت (HTTPS) لسورة كاملة.
 abstract class QuranRecitationSource {
   RecitationSourceInfo get info;
@@ -108,8 +260,13 @@ abstract class QuranRecitationSource {
   Future<String> resolveAudioUrl(int surahNumber);
 }
 
+/// واجهة اختيارية لمصادر التلاوة التي تعيد رابط الصوت والتوقيتات في طلب واحد.
+abstract class QuranRecitationTrackSource implements QuranRecitationSource {
+  Future<RecitationTrack> resolveTrack(int surahNumber);
+}
+
 /// مصدر التلاوة الافتراضي (عبد الباسط عبد الصمد - مرتل) عبر واجهة Quran Foundation.
-class QuranFoundationRecitationSource implements QuranRecitationSource {
+class QuranFoundationRecitationSource implements QuranRecitationTrackSource {
   const QuranFoundationRecitationSource({
     this.endpoint = defaultEndpoint,
     this.apiKey = defaultApiKey,
@@ -125,7 +282,7 @@ class QuranFoundationRecitationSource implements QuranRecitationSource {
   static const String reciterShortName = 'عبد الباسط عبد الصمد (مرتل)';
   static const String attributionText =
       'عبد الباسط عبد الصمد (مرتل) - المصدر: Quran Foundation';
-  static const int maxResponseBytes = 64 * 1024;
+  static const int maxResponseBytes = 128 * 1024;
 
   final String endpoint;
   final String apiKey;
@@ -142,6 +299,12 @@ class QuranFoundationRecitationSource implements QuranRecitationSource {
 
   @override
   Future<String> resolveAudioUrl(int surahNumber) async {
+    final track = await resolveTrack(surahNumber);
+    return track.audioUrl;
+  }
+
+  @override
+  Future<RecitationTrack> resolveTrack(int surahNumber) async {
     if (surahNumber < 1 || surahNumber > 114) {
       throw const RecitationException(
         RecitationErrorKind.sourceUnavailable,
@@ -205,7 +368,14 @@ class QuranFoundationRecitationSource implements QuranRecitationSource {
           'Non-HTTPS or invalid audio_url',
         );
       }
-      return validated;
+      final timestamps = parseAyahTimestamps(
+        decoded['timestamps'],
+        expectedSurahNumber: surahNumber,
+      );
+      return RecitationTrack(
+        audioUrl: validated,
+        timestamps: timestamps,
+      );
     } on RecitationException {
       rethrow;
     } on SocketException catch (e) {
