@@ -826,7 +826,7 @@ void main() {
   });
 
   group('SettingsScreen About', () {
-    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+50 في عن التطبيق',
+    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+51 في عن التطبيق',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final settings = SettingsController();
@@ -856,7 +856,15 @@ void main() {
         find.textContaining(QuranFoundationRecitationSource.sourceName),
         findsOneWidget,
       );
-      expect(find.textContaining('0.2.0+50'), findsOneWidget);
+      expect(
+        find.textContaining(RecitationReciter.mustafaIsmail.shortName),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(QuranFoundationRecitationSource.mp3QuranSourceName),
+        findsOneWidget,
+      );
+      expect(find.textContaining('0.2.0+51'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -1514,13 +1522,62 @@ void main() {
         RecitationReciter.fromId('  MINSHAWI  '),
         RecitationReciter.minshawi,
       );
+      expect(
+        RecitationReciter.fromId('mustafa_ismail'),
+        RecitationReciter.mustafaIsmail,
+      );
+      expect(
+        RecitationReciter.fromId('  MUSTAFA_ISMAIL  '),
+        RecitationReciter.mustafaIsmail,
+      );
+      expect(RecitationReciter.mustafaIsmail.shortName, 'مصطفى إسماعيل');
+      expect(
+        RecitationReciter.mustafaIsmail.sourceName,
+        QuranFoundationRecitationSource.mp3QuranSourceName,
+      );
+      expect(
+        RecitationReciter.abdulbasit.sourceName,
+        QuranFoundationRecitationSource.sourceName,
+      );
       expect(RecitationReciter.fromId(null), RecitationReciter.abdulbasit);
       expect(RecitationReciter.fromId(''), RecitationReciter.abdulbasit);
       expect(
         RecitationReciter.fromId('unknown_reciter'),
         RecitationReciter.abdulbasit,
       );
-      expect(RecitationReciter.values.length, 3);
+      expect(RecitationReciter.values.length, 4);
+    });
+
+    test('sanitizeRecitationSource يتحقق من حقل المصدر بأمان ويعود للافتراضي',
+        () {
+      expect(
+        sanitizeRecitationSource(null, fallback: 'Quran Foundation'),
+        'Quran Foundation',
+      );
+      expect(
+        sanitizeRecitationSource('   ', fallback: 'MP3Quran'),
+        'MP3Quran',
+      );
+      expect(
+        sanitizeRecitationSource('mp3quran', fallback: 'Quran Foundation'),
+        'MP3Quran',
+      );
+      expect(
+        sanitizeRecitationSource('quran_foundation', fallback: 'MP3Quran'),
+        'Quran Foundation',
+      );
+      expect(
+        sanitizeRecitationSource('bad\nvalue', fallback: 'MP3Quran'),
+        'MP3Quran',
+      );
+      expect(
+        sanitizeRecitationSource('x' * 65, fallback: 'MP3Quran'),
+        'MP3Quran',
+      );
+      expect(
+        sanitizeRecitationSource('MP3Quran.net', fallback: 'MP3Quran'),
+        'MP3Quran.net',
+      );
     });
 
     test('resolveTrackForReciter يرسل القارئ المطلوب ويذكر Quran Foundation',
@@ -1713,6 +1770,12 @@ void main() {
         RecitationReciter.minshawi,
       );
 
+      await QuranRecitationService.saveReciter(RecitationReciter.mustafaIsmail);
+      expect(
+        await QuranRecitationService.loadSavedReciter(),
+        RecitationReciter.mustafaIsmail,
+      );
+
       SharedPreferences.setMockInitialValues(<String, Object>{
         QuranRecitationService.reciterPrefsKey: 'invalid_value',
       });
@@ -1727,6 +1790,9 @@ void main() {
       final source = _FakeReciterTrackSource(
         (surah, reciter) async => RecitationTrack(
           audioUrl: 'https://audio.example.com/${reciter.id}/$surah.mp3',
+          sourceName: reciter == RecitationReciter.mustafaIsmail
+              ? 'MP3Quran'
+              : 'Quran Foundation',
         ),
       );
       final controller = QuranRecitationController(
@@ -1786,6 +1852,153 @@ void main() {
         handler.mediaItem.value?.album,
         contains(QuranFoundationRecitationSource.sourceName),
       );
+
+      await controller.selectReciter(RecitationReciter.mustafaIsmail);
+      expect(
+        handler.mediaItem.value?.id,
+        'surah_mustafa_ismail_112',
+      );
+      expect(
+        handler.mediaItem.value?.artist,
+        'مصطفى إسماعيل',
+      );
+      expect(
+        handler.mediaItem.value?.displaySubtitle,
+        'مصطفى إسماعيل',
+      );
+      expect(
+        handler.mediaItem.value?.album,
+        contains(QuranFoundationRecitationSource.mp3QuranSourceName),
+      );
+      expect(
+        handler.mediaItem.value?.album,
+        isNot(contains(QuranFoundationRecitationSource.sourceName)),
+      );
+    });
+
+    test('يدعم file_size null وتوقيت فارغ ويقرأ source من رد swift-api دون خطأ',
+        () async {
+      late _FakeHttpClient client;
+      final source = QuranFoundationRecitationSource(
+        httpClientFactory: () {
+          client = _FakeHttpClient((uri, req) async {
+            return _FakeHttpClientResponse(
+              statusCode: 200,
+              body: jsonEncode(<String, Object?>{
+                'audio_url': 'https://server8.mp3quran.net/mustafa/112.mp3',
+                'file_size': null,
+                'source': 'mp3quran',
+                'timestamps': <Object>[],
+              }),
+            );
+          });
+          return client;
+        },
+      );
+
+      final track = await source.resolveTrackForReciter(
+        112,
+        reciter: RecitationReciter.mustafaIsmail,
+      );
+      expect(
+        jsonDecode(utf8.decode(client.lastRequest!.writtenBytes)),
+        <String, Object>{'chapter': 112, 'reciter': 'mustafa_ismail'},
+      );
+      expect(track.audioUrl, 'https://server8.mp3quran.net/mustafa/112.mp3');
+      expect(track.timestamps, isEmpty);
+      expect(
+        track.sourceName,
+        QuranFoundationRecitationSource.mp3QuranSourceName,
+      );
+
+      final engine = _FakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 112,
+        surahName: 'الإخلاص',
+        initialReciter: RecitationReciter.mustafaIsmail,
+        source: source,
+        engine: engine,
+        autoAdvance: false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.play();
+      engine.emitPosition(const Duration(seconds: 5));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.playback.status, RecitationPlaybackStatus.playing);
+      expect(controller.activeAyahRef, isNull);
+      expect(
+        controller.currentSourceName,
+        QuranFoundationRecitationSource.mp3QuranSourceName,
+      );
+      expect(
+        controller.sourceAttribution,
+        'مصطفى إسماعيل - المصدر: MP3Quran',
+      );
+    });
+
+    test('التظليل يعمل بدقة مع مقدمة قبل الآية الأولى وفجوات بين توقيتات الآيات',
+        () async {
+      final parsed = parseAyahTimestamps(
+        <Object?>[
+          <String, Object?>{
+            'verse_key': '2:2',
+            'timestamp_from': 11500,
+            'timestamp_to': 15000,
+          },
+          <String, Object?>{
+            'verse_key': '2:1',
+            'timestamp_from': 6000,
+            'timestamp_to': 9000,
+          },
+        ],
+        expectedSurahNumber: 2,
+      );
+      final source = _FakeReciterTrackSource(
+        (surah, reciter) async => RecitationTrack(
+          audioUrl: 'https://audio.example.com/${reciter.id}/$surah.mp3',
+          timestamps: parsed,
+          sourceName: reciter.sourceName,
+        ),
+      );
+      final engine = _FakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 2,
+        surahName: 'البقرة',
+        source: source,
+        engine: engine,
+        autoAdvance: false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.play();
+      engine.emitDuration(const Duration(seconds: 20));
+
+      // مقدمة قبل الآية الأولى: لا تظليل.
+      engine.emitPosition(const Duration(milliseconds: 3000));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, isNull);
+
+      // بداية الآية الأولى.
+      engine.emitPosition(const Duration(milliseconds: 6000));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, '2:1');
+
+      // فجوة صمت بين الآية 1 و2 (9000..11499): يُزال التظليل دون خطأ.
+      engine.emitPosition(const Duration(milliseconds: 10200));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, isNull);
+
+      // بداية الآية الثانية بعد الفجوة.
+      engine.emitPosition(const Duration(milliseconds: 11500));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, '2:2');
+
+      // صمت بعد آخر آية.
+      engine.emitPosition(const Duration(milliseconds: 16000));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, isNull);
     });
 
     test('التبديل بين القراء يبدأ من نفس الآية ويظلل بتوقيت القارئ الجديد',
@@ -1984,8 +2197,13 @@ void main() {
           requestedReciters.add(reciterId);
           return _FakeHttpClientResponse(
             statusCode: 200,
-            body: jsonEncode(<String, Object>{
+            body: jsonEncode(<String, Object?>{
               'audio_url': 'https://audio.qurancdn.com/$reciterId/112.mp3',
+              'file_size': reciterId == 'mustafa_ismail' ? null : 12345,
+              'source': reciterId == 'mustafa_ismail'
+                  ? 'MP3Quran'
+                  : 'Quran Foundation',
+              'timestamps': <Object>[],
             }),
           );
         }),
@@ -2020,7 +2238,7 @@ void main() {
       await tester.tap(pickerButton);
       await tester.pumpAndSettle();
 
-      // جميع القراء في القائمة الموحدة ظاهرون مع ذكر Quran Foundation.
+      // جميع القراء في القائمة الموحدة ظاهرون مع مصدر كل قارئ الصحيح.
       for (final reciter in RecitationReciter.values) {
         expect(
           find.byKey(ValueKey<String>('reciter_option_${reciter.id}')),
@@ -2029,7 +2247,26 @@ void main() {
       }
       expect(
         find.text(QuranFoundationRecitationSource.sourceName),
-        findsOneWidget,
+        findsNWidgets(
+          RecitationReciter.values
+              .where(
+                (r) =>
+                    r.sourceName == QuranFoundationRecitationSource.sourceName,
+              )
+              .length,
+        ),
+      );
+      expect(
+        find.text(QuranFoundationRecitationSource.mp3QuranSourceName),
+        findsNWidgets(
+          RecitationReciter.values
+              .where(
+                (r) =>
+                    r.sourceName ==
+                    QuranFoundationRecitationSource.mp3QuranSourceName,
+              )
+              .length,
+        ),
       );
 
       await tester.tap(
@@ -2060,10 +2297,6 @@ void main() {
 
       expect(controller.reciter, RecitationReciter.minshawi);
       expect(
-        requestedReciters,
-        <String>['abdulbasit_mujawwad', 'minshawi'],
-      );
-      expect(
         engine.lastPlayedUrl,
         'https://audio.qurancdn.com/minshawi/112.mp3',
       );
@@ -2073,6 +2306,30 @@ void main() {
             RecitationReciter.minshawi,
           ),
         ),
+        findsOneWidget,
+      );
+
+      await tester.tap(pickerButton);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const ValueKey<String>('reciter_option_mustafa_ismail')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey<String>('reciter_option_mustafa_ismail')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(controller.reciter, RecitationReciter.mustafaIsmail);
+      expect(
+        requestedReciters,
+        <String>['abdulbasit_mujawwad', 'minshawi', 'mustafa_ismail'],
+      );
+      expect(
+        engine.lastPlayedUrl,
+        'https://audio.qurancdn.com/mustafa_ismail/112.mp3',
+      );
+      expect(
+        find.text('مصطفى إسماعيل - المصدر: MP3Quran'),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

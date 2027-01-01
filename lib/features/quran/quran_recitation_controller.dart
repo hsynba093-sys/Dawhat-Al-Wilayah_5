@@ -80,6 +80,7 @@ class QuranRecitationController extends ChangeNotifier {
   int _loadOpId = 0;
   int _surahSwitchSeq = 0;
   int? _pendingStartAyah;
+  String? _currentTrackSourceName;
   bool _disposed = false;
 
   StreamSubscription<Duration>? _positionSub;
@@ -90,8 +91,13 @@ class QuranRecitationController extends ChangeNotifier {
   String get surahName => _surahName;
   RecitationReciter get reciter => _reciter;
   QuranRecitationSource get source => _source;
+  String get currentSourceName =>
+      _currentTrackSourceName ?? _reciter.sourceName;
   String get sourceAttribution => _source is QuranFoundationRecitationSource
-      ? QuranFoundationRecitationSource.attributionFor(_reciter)
+      ? QuranFoundationRecitationSource.attributionFor(
+          _reciter,
+          sourceName: currentSourceName,
+        )
       : _source.info.name;
   RecitationPlaybackState get playback => _playback;
   List<AyahTimestamp> get currentTimestamps => _currentTimestamps;
@@ -278,6 +284,7 @@ class QuranRecitationController extends ChangeNotifier {
       final validatedTrack = RecitationTrack(
         audioUrl: validated,
         timestamps: track.timestamps,
+        sourceName: track.sourceName,
       );
       if (!_disposed) {
         _trackCache[cacheKey] = validatedTrack;
@@ -468,6 +475,7 @@ class QuranRecitationController extends ChangeNotifier {
       return;
     }
     _trackCache.remove((_reciter, _surahNumber));
+    _currentTrackSourceName = null;
     _currentTimestamps = const <AyahTimestamp>[];
     _setActiveAyahRef(null);
     _hasLoadedCurrentUrl = false;
@@ -531,6 +539,10 @@ class QuranRecitationController extends ChangeNotifier {
           ? Duration(milliseconds: targetTimestamp.timestampFromMs)
           : Duration.zero;
 
+      _currentTrackSourceName = sanitizeRecitationSource(
+        track.sourceName,
+        fallback: targetReciter.sourceName,
+      );
       _currentTimestamps = track.timestamps;
       await _playUrlWithRetry(track.audioUrl, targetReciter, targetSurah, opId);
       if (_disposed ||
@@ -573,6 +585,7 @@ class QuranRecitationController extends ChangeNotifier {
         return;
       }
       _trackCache.remove((targetReciter, targetSurah));
+      _currentTrackSourceName = null;
       _currentTimestamps = const <AyahTimestamp>[];
       _setActiveAyahRef(null);
       _hasLoadedCurrentUrl = false;
@@ -792,6 +805,7 @@ class QuranRecitationController extends ChangeNotifier {
     _surahName = surahName != null && surahName.trim().isNotEmpty
         ? surahName.trim()
         : QuranSurahNames.nameFor(clamped);
+    _currentTrackSourceName = null;
     _currentTimestamps = const <AyahTimestamp>[];
     _setActiveAyahRef(null);
     _hasLoadedCurrentUrl = false;
@@ -849,6 +863,7 @@ class QuranRecitationController extends ChangeNotifier {
     _pendingStartAyah = preservedAyah;
     _reciter = next;
     ++_loadOpId;
+    _currentTrackSourceName = null;
     _currentTimestamps = const <AyahTimestamp>[];
     _setActiveAyahRef(null);
     _hasLoadedCurrentUrl = false;

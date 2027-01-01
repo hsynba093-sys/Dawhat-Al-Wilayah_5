@@ -500,13 +500,7 @@ class _ReciterPickerButton extends StatelessWidget {
                     ),
                   ],
                 ),
-                Text(
-                  QuranFoundationRecitationSource.sourceName,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
                 Flexible(
                   child: ListView.separated(
                     shrinkWrap: true,
@@ -516,7 +510,7 @@ class _ReciterPickerButton extends StatelessWidget {
                       final reciter = RecitationReciter.values[index];
                       final isSelected = reciter == selected;
                       return Semantics(
-                        label: reciter.shortName,
+                        label: '${reciter.shortName} - ${reciter.sourceName}',
                         button: true,
                         selected: isSelected,
                         child: Material(
@@ -534,7 +528,7 @@ class _ReciterPickerButton extends StatelessWidget {
                           child: InkWell(
                             onTap: () => Navigator.of(sheetContext).pop(reciter),
                             child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 52),
+                              constraints: const BoxConstraints(minHeight: 56),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 14,
@@ -544,19 +538,36 @@ class _ReciterPickerButton extends StatelessWidget {
                                   children: [
                                     Expanded(
                                       child: ExcludeSemantics(
-                                        child: Text(
-                                          reciter.shortName,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                            color: isSelected
-                                                ? primaryColor
-                                                : textPrimary,
-                                            fontWeight: isSelected
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
-                                          ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              reciter.shortName,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.bodyMedium
+                                                  ?.copyWith(
+                                                color: isSelected
+                                                    ? primaryColor
+                                                    : textPrimary,
+                                                fontWeight: isSelected
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              reciter.sourceName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                color: textSecondary,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
                                     ),

@@ -22,6 +22,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
   final QuranRecitationController controller;
   int? _lastMediaSurah;
   RecitationReciter? _lastMediaReciter;
+  String? _lastMediaSource;
   String? _lastMediaTitle;
   Duration? _lastMediaDuration;
   AudioProcessingState? _lastProcessingState;
@@ -36,6 +37,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
   void _syncFromController() {
     final surahNum = controller.surahNumber;
     final reciter = controller.reciter;
+    final sourceName = controller.currentSourceName;
     final rawName = controller.surahName.trim();
     final displaySurahName = QuranService.normalizeDisplaySurahName(
       surahNum,
@@ -47,11 +49,13 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
 
     final mediaChanged = _lastMediaSurah != surahNum ||
         _lastMediaReciter != reciter ||
+        _lastMediaSource != sourceName ||
         _lastMediaTitle != title ||
         _lastMediaDuration != duration;
     if (mediaChanged) {
       _lastMediaSurah = surahNum;
       _lastMediaReciter = reciter;
+      _lastMediaSource = sourceName;
       _lastMediaTitle = title;
       _lastMediaDuration = duration;
       mediaItem.add(
@@ -61,8 +65,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
           displayTitle: title,
           artist: reciter.shortName,
           displaySubtitle: reciter.shortName,
-          album:
-              'القرآن الكريم • ${QuranFoundationRecitationSource.sourceName}',
+          album: 'القرآن الكريم • $sourceName',
           duration: duration,
         ),
       );

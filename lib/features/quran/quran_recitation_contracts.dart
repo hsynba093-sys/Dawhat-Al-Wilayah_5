@@ -12,29 +12,39 @@ enum RecitationPlaybackStatus {
   error,
 }
 
-/// القرّاء المدعومون في مشغّل التلاوة عبر Quran Foundation (المصدر الوحيد للقائمة).
+/// القرّاء المدعومون في مشغّل التلاوة (المصدر الوحيد للقائمة).
 /// لإضافة قارئ جديد لاحقاً: أضف عنصراً واحداً هنا فقط.
 enum RecitationReciter {
   abdulbasit(
     id: 'abdulbasit',
     shortName: 'عبد الباسط عبد الصمد (مرتل)',
+    sourceName: QuranFoundationRecitationSource.sourceName,
   ),
   abdulbasitMujawwad(
     id: 'abdulbasit_mujawwad',
     shortName: 'عبد الباسط عبد الصمد (مجوّد)',
+    sourceName: QuranFoundationRecitationSource.sourceName,
   ),
   minshawi(
     id: 'minshawi',
     shortName: 'محمد صديق المنشاوي (مرتل)',
+    sourceName: QuranFoundationRecitationSource.sourceName,
+  ),
+  mustafaIsmail(
+    id: 'mustafa_ismail',
+    shortName: 'مصطفى إسماعيل',
+    sourceName: QuranFoundationRecitationSource.mp3QuranSourceName,
   );
 
   const RecitationReciter({
     required this.id,
     required this.shortName,
+    required this.sourceName,
   });
 
   final String id;
   final String shortName;
+  final String sourceName;
 
   static const RecitationReciter defaultReciter = RecitationReciter.abdulbasit;
 
@@ -156,15 +166,42 @@ class AyahTimestamp {
   String get refKey => '$surahNumber:$ayahNumber';
 }
 
-/// نتيجة طلب رابط التلاوة مع مصفوفة توقيتات الآيات الاختيارية (إن توفرت وصحّت).
+/// يتحقق من اسم المصدر القادم من `swift-api` ويعود للمصدر الافتراضي عند غيابه أو عدم صلاحيته.
+String sanitizeRecitationSource(
+  Object? raw, {
+  required String fallback,
+}) {
+  if (raw is! String) {
+    return fallback;
+  }
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || trimmed.length > 64) {
+    return fallback;
+  }
+  if (RegExp(r'[\x00-\x1F\x7F]').hasMatch(trimmed)) {
+    return fallback;
+  }
+  final normalized = trimmed.toLowerCase().replaceAll(RegExp(r'[\s_-]+'), '');
+  if (normalized == 'quranfoundation') {
+    return QuranFoundationRecitationSource.sourceName;
+  }
+  if (normalized == 'mp3quran') {
+    return QuranFoundationRecitationSource.mp3QuranSourceName;
+  }
+  return trimmed;
+}
+
+/// نتيجة طلب رابط التلاوة مع مصفوفة توقيتات الآيات الاختيارية (إن توفرت وصحّت) واسم المصدر.
 class RecitationTrack {
   const RecitationTrack({
     required this.audioUrl,
     this.timestamps = const <AyahTimestamp>[],
+    this.sourceName,
   });
 
   final String audioUrl;
   final List<AyahTimestamp> timestamps;
+  final String? sourceName;
 
   bool get hasTimestamps => timestamps.isNotEmpty;
 }
@@ -344,19 +381,37 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
   static const String defaultApiKey =
       'sb_publishable_TfjAsT-moK9K0Eo-hdG0uQ_8tTrUmKq';
   static const String sourceName = 'Quran Foundation';
+  static const String mp3QuranSourceName = 'MP3Quran';
   static const String reciterShortName = 'عبد الباسط عبد الصمد (مرتل)';
   static const String attributionText =
       'عبد الباسط عبد الصمد (مرتل) - المصدر: Quran Foundation';
   static const int maxResponseBytes = 128 * 1024;
 
-  static String attributionFor(RecitationReciter reciter) =>
-      '${reciter.shortName} - المصدر: $sourceName';
+  static String attributionFor(
+    RecitationReciter reciter, {
+    String? sourceName,
+  }) {
+    final resolvedSource = sanitizeRecitationSource(
+      sourceName,
+      fallback: reciter.sourceName,
+    );
+    return '${reciter.shortName} - المصدر: $resolvedSource';
+  }
 
-  /// قائمة جميع القرّاء المفعّلين مع الإسناد الكامل، مشتقة من [RecitationReciter.values].
+  /// قائمة جميع القرّاء المفعّلين مجمّعةً حسب المصدر، مشتقة من [RecitationReciter.values].
   static String get allRecitersAttribution {
-    final names =
-        RecitationReciter.values.reversed.map((r) => r.shortName).join('، ');
-    return 'التلاوة: $names - المصدر: $sourceName';
+    final bySource = <String, List<String>>{};
+    for (final reciter in RecitationReciter.values) {
+      bySource.putIfAbsent(reciter.sourceName, () => <String>[]);
+    }
+    for (final reciter in RecitationReciter.values.reversed) {
+      bySource[reciter.sourceName]!.add(reciter.shortName);
+    }
+    final lines = <String>[
+      for (final entry in bySource.entries)
+        '${entry.value.join('، ')} - المصدر: ${entry.key}',
+    ];
+    return 'التلاوة: ${lines.join('\n')}';
   }
 
   final String endpoint;
@@ -453,6 +508,10 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
           'Non-HTTPS or invalid audio_url',
         );
       }
+      final resolvedSource = sanitizeRecitationSource(
+        decoded['source'],
+        fallback: reciter.sourceName,
+      );
       final timestamps = parseAyahTimestamps(
         decoded['timestamps'],
         expectedSurahNumber: surahNumber,
@@ -460,6 +519,7 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
       return RecitationTrack(
         audioUrl: validated,
         timestamps: timestamps,
+        sourceName: resolvedSource,
       );
     } on RecitationException {
       rethrow;
