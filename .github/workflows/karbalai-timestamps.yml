@@ -1,0 +1,131 @@
+name: Karbalai timestamps
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/karbalai-timestamps.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  surah:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        surah: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install faster-whisper requests
+      - run: |
+          cat > gen.py <<'PY'
+          """توليد توقيتات الآيات لسورة واحدة: python tools/karbalai_timestamps.py 112"""
+          import difflib, html, json, os, re, sys, time
+          import requests
+
+          def norm(t):
+              t = re.sub("[^\u0621-\u064A\u0671]", "", t)
+              return re.sub("[اأإآٱءؤئىيو\u0640]", "", t).replace("ة", "ه")
+
+          def load_ayat(surah):
+              ayat = []
+              for line in open("assets/data/quran-uthmani.txt", encoding="utf-8"):
+                  p = line.strip().split("|")
+                  if len(p) == 3 and p[0] == str(surah):
+                      ayat.append((int(p[1]), p[2]))
+              if surah not in (1, 9):  # البسملة مدموجة بالآية الأولى
+                  ayat[0] = (1, " ".join(ayat[0][1].split()[4:]))
+              return ayat
+
+          def download(surah):
+              for attempt in range(3):
+                  try:
+                      page = requests.get(f"https://midad.com/recitation/{257477 + surah}",
+                                          headers={"User-Agent": "Mozilla/5.0"}, timeout=60).text
+                      page = html.unescape(page.replace("\\/", "/").replace("\\u0026", "&"))
+                      url = re.search(r'https://[^\s"\'<>\\]+?/465426/%03d\.mp3[^\s"\'<>\\]*' % surah, page).group(0)
+                      r = requests.get(url, timeout=900)
+                      r.raise_for_status()
+                      open("audio.mp3", "wb").write(r.content)
+                      return
+                  except Exception:
+                      if attempt == 2:
+                          raise
+                      time.sleep(30)
+
+          def align(surah, ayat, words):
+              ref, owner = "", []
+              for num, text in ayat:
+                  n = norm(text); ref += n; owner += [num] * len(n)
+              hyp, times = "", []
+              for w in words:
+                  n = norm(w.word); step = (w.end - w.start) / max(len(n), 1)
+                  for i, ch in enumerate(n):
+                      hyp += ch; times.append((w.start + i * step, w.start + (i + 1) * step))
+              found, hits = {}, {}
+              for a, b, size in difflib.SequenceMatcher(None, ref, hyp, autojunk=False).get_matching_blocks():
+                  if size < 3:
+                      continue
+                  for k in range(size):
+                      num = owner[a + k]; s, e = times[b + k]
+                      lo, hi = found.get(num, (s, e))
+                      found[num] = (min(lo, s), max(hi, e)); hits[num] = hits.get(num, 0) + 1
+              out, review, prev = [], [], 0
+              for num, text in ayat:
+                  score = hits.get(num, 0) / max(len(norm(text)), 1)
+                  if num not in found or score < 0.6:
+                      review.append(f"{surah}:{num} التطابق {round(score * 100)}%")
+                  if num in found:
+                      s, e = (int(x * 1000) for x in found[num])
+                      s = max(s, prev); e = max(e, s + 1); prev = e
+                      out.append({"verse_key": f"{surah}:{num}", "timestamp_from": s, "timestamp_to": e})
+              return out, review
+
+          def main(surah):
+              from faster_whisper import WhisperModel
+              download(surah)
+              model = WhisperModel("medium", device="cpu", compute_type="int8", cpu_threads=os.cpu_count())
+              segments, _ = model.transcribe("audio.mp3", language="ar", word_timestamps=True,
+                                             vad_filter=True, condition_on_previous_text=False)
+              words = [w for s in segments for w in s.words]
+              out, review = align(surah, load_ayat(surah), words)
+              os.makedirs("timestamps/karbalai", exist_ok=True)
+              base = f"timestamps/karbalai/{surah:03d}"
+              json.dump(out, open(base + ".json", "w"), ensure_ascii=False, indent=1)
+              if review:
+                  open(base + ".review.txt", "w", encoding="utf-8").write("\n".join(review) + "\n")
+
+          if __name__ == "__main__":
+              main(int(sys.argv[1]))
+          PY
+          python gen.py ${{ matrix.surah }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: surah-${{ matrix.surah }}
+          path: timestamps/karbalai/
+
+  commit:
+    needs: surah
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: surah-*
+          path: timestamps/karbalai
+          merge-multiple: true
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add timestamps/karbalai
+          git diff --cached --quiet && exit 1
+          git commit -m "Add Karbalai verse timestamps"
+          git pull --rebase
+          git push
