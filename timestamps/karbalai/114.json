@@ -1,0 +1,32 @@
+[
+ {
+  "verse_key": "114:1",
+  "timestamp_from": 5400,
+  "timestamp_to": 10520
+ },
+ {
+  "verse_key": "114:2",
+  "timestamp_from": 10520,
+  "timestamp_to": 14440
+ },
+ {
+  "verse_key": "114:3",
+  "timestamp_from": 14440,
+  "timestamp_to": 18340
+ },
+ {
+  "verse_key": "114:4",
+  "timestamp_from": 18340,
+  "timestamp_to": 24940
+ },
+ {
+  "verse_key": "114:5",
+  "timestamp_from": 24940,
+  "timestamp_to": 31380
+ },
+ {
+  "verse_key": "114:6",
+  "timestamp_from": 31380,
+  "timestamp_to": 37120
+ }
+]
