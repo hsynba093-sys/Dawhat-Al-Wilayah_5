@@ -159,6 +159,20 @@ class _FakeRecitationSource implements QuranRecitationSource {
     }
     return 'https://audio.example.com/surah/$surahNumber.mp3';
   }
+
+  @override
+  Future<List<ReciterCatalogEntry>> fetchRecitersList() async =>
+      const <ReciterCatalogEntry>[];
+
+  @override
+  Future<RecitationTrack> resolveTrackForReciterId(
+    int surahNumber, {
+    required String reciterId,
+    String fallbackSourceName = QuranFoundationRecitationSource.sourceName,
+  }) async {
+    final url = await resolveAudioUrl(surahNumber);
+    return RecitationTrack(audioUrl: url, sourceName: fallbackSourceName);
+  }
 }
 
 class _FakeTrackRecitationSource implements QuranRecitationTrackSource {
@@ -185,6 +199,18 @@ class _FakeTrackRecitationSource implements QuranRecitationTrackSource {
     resolveCalls++;
     return _trackBuilder(surahNumber);
   }
+
+  @override
+  Future<List<ReciterCatalogEntry>> fetchRecitersList() async =>
+      const <ReciterCatalogEntry>[];
+
+  @override
+  Future<RecitationTrack> resolveTrackForReciterId(
+    int surahNumber, {
+    required String reciterId,
+    String fallbackSourceName = QuranFoundationRecitationSource.sourceName,
+  }) =>
+      resolveTrack(surahNumber);
 }
 
 class _FakeReciterTrackSource implements QuranRecitationReciterSource {
@@ -229,6 +255,21 @@ class _FakeReciterTrackSource implements QuranRecitationReciterSource {
     callsByKey[key] = (callsByKey[key] ?? 0) + 1;
     return _trackBuilder(surahNumber, reciter);
   }
+
+  @override
+  Future<List<ReciterCatalogEntry>> fetchRecitersList() async =>
+      const <ReciterCatalogEntry>[];
+
+  @override
+  Future<RecitationTrack> resolveTrackForReciterId(
+    int surahNumber, {
+    required String reciterId,
+    String fallbackSourceName = QuranFoundationRecitationSource.sourceName,
+  }) =>
+      resolveTrackForReciter(
+        surahNumber,
+        reciter: RecitationReciter.fromId(reciterId),
+      );
 }
 
 class _FakeAudioEngine implements QuranAudioEngine {

@@ -443,22 +443,23 @@ class QuranRecitationController extends ChangeNotifier {
     }
 
     final Future<RecitationTrack> rawFuture;
+    final source = _source;
     final builtIn = targetEntry.builtIn;
-    if (builtIn != null && _source is QuranRecitationReciterSource) {
-      rawFuture = _source.resolveTrackForReciter(
+    if (builtIn != null && source is QuranRecitationReciterSource) {
+      rawFuture = source.resolveTrackForReciter(
         targetSurah,
         reciter: builtIn,
       );
-    } else if (_source is QuranRecitationCatalogSource) {
-      rawFuture = _source.resolveTrackForReciterId(
+    } else if (source is QuranRecitationCatalogSource) {
+      rawFuture = source.resolveTrackForReciterId(
         targetSurah,
         reciterId: targetEntry.id,
         fallbackSourceName: targetEntry.sourceName,
       );
-    } else if (_source is QuranRecitationTrackSource) {
-      rawFuture = _source.resolveTrack(targetSurah);
+    } else if (source is QuranRecitationTrackSource) {
+      rawFuture = source.resolveTrack(targetSurah);
     } else {
-      rawFuture = _source
+      rawFuture = source
           .resolveAudioUrl(targetSurah)
           .then((url) => RecitationTrack(audioUrl: url));
     }
@@ -1165,12 +1166,13 @@ class QuranRecitationController extends ChangeNotifier {
     if (_disposed || _isRefreshingCatalog) {
       return;
     }
-    if (_source is! QuranRecitationCatalogSource) {
+    final source = _source;
+    if (source is! QuranRecitationCatalogSource) {
       return;
     }
     _isRefreshingCatalog = true;
     try {
-      final fetched = await _source.fetchRecitersList();
+      final fetched = await source.fetchRecitersList();
       if (_disposed) {
         return;
       }

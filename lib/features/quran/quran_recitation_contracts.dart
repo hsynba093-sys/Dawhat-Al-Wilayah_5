@@ -849,6 +849,14 @@ abstract class QuranRecitationSource {
   RecitationSourceInfo get info;
 
   Future<String> resolveAudioUrl(int surahNumber);
+
+  Future<List<ReciterCatalogEntry>> fetchRecitersList();
+
+  Future<RecitationTrack> resolveTrackForReciterId(
+    int surahNumber, {
+    required String reciterId,
+    String fallbackSourceName = QuranFoundationRecitationSource.sourceName,
+  });
 }
 
 /// واجهة اختيارية لمصادر التلاوة التي تعيد رابط الصوت والتوقيتات في طلب واحد.
@@ -866,9 +874,11 @@ abstract class QuranRecitationReciterSource
 }
 
 /// واجهة اختيارية لجلب قائمة القرّاء الديناميكية وحلّ مسارات القرّاء بالمعرّف النصي.
-abstract class QuranRecitationCatalogSource {
+abstract class QuranRecitationCatalogSource implements QuranRecitationSource {
+  @override
   Future<List<ReciterCatalogEntry>> fetchRecitersList();
 
+  @override
   Future<RecitationTrack> resolveTrackForReciterId(
     int surahNumber, {
     required String reciterId,
@@ -1210,6 +1220,19 @@ class DisabledRecitationSource implements QuranRecitationSource {
 
   @override
   Future<String> resolveAudioUrl(int surahNumber) async {
+    throw const RecitationException(RecitationErrorKind.sourceUnavailable);
+  }
+
+  @override
+  Future<List<ReciterCatalogEntry>> fetchRecitersList() async =>
+      const <ReciterCatalogEntry>[];
+
+  @override
+  Future<RecitationTrack> resolveTrackForReciterId(
+    int surahNumber, {
+    required String reciterId,
+    String fallbackSourceName = QuranFoundationRecitationSource.sourceName,
+  }) async {
     throw const RecitationException(RecitationErrorKind.sourceUnavailable);
   }
 }
