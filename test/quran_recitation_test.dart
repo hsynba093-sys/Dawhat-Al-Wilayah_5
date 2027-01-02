@@ -826,7 +826,7 @@ void main() {
   });
 
   group('SettingsScreen About', () {
-    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+52 في عن التطبيق',
+    testWidgets('يعرض إسناد التلاوة ورقم الإصدار 0.2.0+53 في عن التطبيق',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final settings = SettingsController();
@@ -906,7 +906,7 @@ void main() {
       );
       expect(find.textContaining('Public Domain Mark 1.0'), findsOneWidget);
       expect(find.textContaining('CC0 1.0'), findsOneWidget);
-      expect(find.textContaining('0.2.0+52'), findsOneWidget);
+      expect(find.textContaining('0.2.0+53'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -2921,6 +2921,828 @@ void main() {
       );
     });
   });
+
+  group('Reciter filter, search, and hasTimings', () {
+    test('خاصية hasTimings محددة بدقة لجميع القرّاء من RecitationReciter', () {
+      expect(RecitationReciter.abdulbasit.hasTimings, isTrue);
+      expect(RecitationReciter.abdulbasitMujawwad.hasTimings, isTrue);
+      expect(RecitationReciter.minshawi.hasTimings, isTrue);
+      expect(RecitationReciter.mustafaIsmail.hasTimings, isTrue);
+      expect(RecitationReciter.parhizgar.hasTimings, isTrue);
+      expect(RecitationReciter.karimMansoori.hasTimings, isTrue);
+
+      expect(RecitationReciter.amerAlkazemi.hasTimings, isFalse);
+      expect(RecitationReciter.sadatFatemi.hasTimings, isFalse);
+      expect(RecitationReciter.abbasEmamJomeh.hasTimings, isFalse);
+      expect(RecitationReciter.maythamAltammar.hasTimings, isFalse);
+      expect(RecitationReciter.moatazAghaei.hasTimings, isFalse);
+
+      expect(
+        filterReciters(filter: ReciterTimingFilter.all).length,
+        RecitationReciter.values.length,
+      );
+      expect(
+        filterReciters(filter: ReciterTimingFilter.withTimings).length,
+        6,
+      );
+      expect(
+        filterReciters(filter: ReciterTimingFilter.withoutTimings).length,
+        5,
+      );
+      // بحث عربي يتجاهل الهمزات والتشكيل.
+      expect(
+        filterReciters(query: 'الكاظمى'),
+        const <RecitationReciter>[RecitationReciter.amerAlkazemi],
+      );
+      expect(
+        filterReciters(query: 'اسماعيل'),
+        const <RecitationReciter>[RecitationReciter.mustafaIsmail],
+      );
+      expect(
+        filterReciters(
+          filter: ReciterTimingFilter.withTimings,
+          query: 'الكاظمي',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('حفظ وتحميل تصفية القرّاء عبر SharedPreferences مع قائمة سماح صارمة',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      expect(
+        await QuranRecitationService.loadSavedReciterFilter(),
+        ReciterTimingFilter.all,
+      );
+      expect(
+        ReciterTimingFilter.fromId('invalid_value'),
+        ReciterTimingFilter.all,
+      );
+
+      await QuranRecitationService.saveReciterFilter(
+        ReciterTimingFilter.withoutTimings,
+      );
+      expect(
+        await QuranRecitationService.loadSavedReciterFilter(),
+        ReciterTimingFilter.withoutTimings,
+      );
+
+      await QuranRecitationService.saveReciterFilter(
+        ReciterTimingFilter.withTimings,
+      );
+      expect(
+        await QuranRecitationService.loadSavedReciterFilter(),
+        ReciterTimingFilter.withTimings,
+      );
+
+      final savedFilters = <ReciterTimingFilter>[];
+      final engine = _FakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 1,
+        surahName: 'الفاتحة',
+        initialReciterFilter: ReciterTimingFilter.all,
+        onReciterFilterChanged: (f) async {
+          savedFilters.add(f);
+        },
+        source: _FakeRecitationSource(),
+        engine: engine,
+        autoAdvance: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.play();
+      final stopCallsBefore = engine.stopCalls;
+      await controller.selectReciterFilter(ReciterTimingFilter.withoutTimings);
+      expect(controller.reciterFilter, ReciterTimingFilter.withoutTimings);
+      expect(savedFilters, <ReciterTimingFilter>[
+        ReciterTimingFilter.withoutTimings,
+      ]);
+      expect(engine.stopCalls, stopCallsBefore);
+      expect(controller.playback.status, RecitationPlaybackStatus.playing);
+    });
+
+    testWidgets('تصفية وبحث وشارة بدون تتبع داخل نافذة اختيار القارئ',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final savedFilters = <ReciterTimingFilter>[];
+      final controller = QuranRecitationController(
+        surahNumber: 1,
+        surahName: 'الفاتحة',
+        initialReciter: RecitationReciter.amerAlkazemi,
+        onReciterFilterChanged: (f) async => savedFilters.add(f),
+        source: _FakeRecitationSource(),
+        engine: _FakeAudioEngine(),
+        autoAdvance: false,
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        _wrapRtl(RecitationPlayerSheet(controller: controller)),
+      );
+      await tester.pumpAndSettle();
+
+      // زر الاختيار الرئيسي يوضح أن القارئ الحالي بدون تتبع.
+      expect(find.textContaining('بدون تتبع'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('reciter_picker_button')),
+      );
+      await tester.pumpAndSettle();
+
+      // عند التصفية على "مع تتبع" لا يظهر عامر الكاظمي وتظهر تصفية الحفظ.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('reciter_filter_with_timings')),
+      );
+      await tester.pumpAndSettle();
+      expect(savedFilters.last, ReciterTimingFilter.withTimings);
+      expect(
+        find.byKey(const ValueKey<String>('reciter_option_abdulbasit')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('reciter_option_amer_alkazemi')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('reciter_option_abdulbasit')),
+          matching: find.text('بدون تتبع'),
+        ),
+        findsNothing,
+      );
+
+      // عند التصفية على "بدون تتبع" يظهر عامر الكاظمي وعليه "بدون تتبع".
+      await tester.tap(
+        find.byKey(const ValueKey<String>('reciter_filter_without_timings')),
+      );
+      await tester.pumpAndSettle();
+      expect(savedFilters.last, ReciterTimingFilter.withoutTimings);
+      final amerFinder =
+          find.byKey(const ValueKey<String>('reciter_option_amer_alkazemi'));
+      expect(amerFinder, findsOneWidget);
+      expect(
+        find.descendant(of: amerFinder, matching: find.text('بدون تتبع')),
+        findsOneWidget,
+      );
+
+      // بحث عربي بلا همزة/ياء صحيحة + حالة الفراغ وإعادة الضبط.
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('reciter_search_field')),
+        'غير موجود',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('لا يوجد قرّاء مطابقون'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('reciter_reset_filters')),
+      );
+      await tester.pumpAndSettle();
+      expect(savedFilters.last, ReciterTimingFilter.all);
+      expect(
+        find.byKey(const ValueKey<String>('reciter_option_abdulbasit')),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('reciter_search_field')),
+        'الكاظمى',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('reciter_option_amer_alkazemi')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('سلاسة البحث والتصفية والتمرير مع 45 قارئاً على شاشة 320x640',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final entries = List<ReciterPickerEntry>.generate(
+        45,
+        (i) => ReciterPickerEntry(
+          id: 'r_$i',
+          shortName: 'القارئ رقم ${i + 1}',
+          sourceName: i.isEven ? 'Quran Foundation' : 'Archive.org',
+          hasTimings: i.isEven,
+        ),
+      );
+      ReciterPickerEntry? picked;
+      var activeFilter = ReciterTimingFilter.all;
+
+      await tester.pumpWidget(
+        _wrapRtl(
+          Scaffold(
+            body: ReciterPickerSheet(
+              label: 'القارئ',
+              entries: entries,
+              selectedId: 'r_0',
+              initialFilter: activeFilter,
+              primaryColor: Colors.teal,
+              surfaceColor: Colors.white,
+              mutedBg: const Color(0xFFF5F5F5),
+              borderColor: const Color(0xFFE0E0E0),
+              textPrimary: Colors.black87,
+              textSecondary: Colors.black54,
+              onFilterChanged: (f) => activeFilter = f,
+              onEntrySelected: (e) => picked = e,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // التصفية على "بدون تتبع" تخفي العناصر الزوجية وتبقي الفردية.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('reciter_filter_without_timings')),
+      );
+      await tester.pumpAndSettle();
+      expect(activeFilter, ReciterTimingFilter.withoutTimings);
+      expect(find.byKey(const ValueKey<String>('reciter_option_r_0')), findsNothing);
+
+      // الرجوع إلى "الكل" والتمرير حتى العنصر رقم 45 ثم اختياره.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('reciter_filter_all')),
+      );
+      await tester.pumpAndSettle();
+
+      final listScrollable = find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      );
+      final lastItem = find.byKey(const ValueKey<String>('reciter_option_r_44'));
+      await tester.scrollUntilVisible(
+        lastItem,
+        200,
+        scrollable: listScrollable.first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(lastItem);
+      await tester.pumpAndSettle();
+      expect(picked?.id, 'r_44');
+
+      // البحث السريع يعيد النتيجة فوراً.
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('reciter_search_field')),
+        'رقم 37',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('reciter_option_r_36')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Dynamic server reciters catalog', () {
+    test('parseRemoteReciters وvalidateHttpsUrlTemplate يتحققان من HTTPS والقالب ومنع التكرار', () {
+      expect(
+        validateHttpsUrlTemplate('https://cdn.example.com/audio/{sss}.mp3'),
+        'https://cdn.example.com/audio/{sss}.mp3',
+      );
+      expect(
+        validateHttpsUrlTemplate('http://cdn.example.com/audio/{sss}.mp3'),
+        isNull,
+      );
+      expect(
+        validateHttpsUrlTemplate('https://cdn.example.com/audio/001.mp3'),
+        isNull,
+      );
+      expect(
+        validateHttpsUrlTemplate('https://cdn.example.com/audio/{sss} .mp3'),
+        isNull,
+      );
+      expect(
+        validateHttpsUrlTemplate('https://cdn.example.com/audio/{sss}\n.mp3'),
+        isNull,
+      );
+
+      final parsed = parseRemoteReciters(<String, Object?>{
+        'reciters': <Object?>[
+          <String, Object?>{
+            'id': ' Remote_One ',
+            'name': 'قارئ بعيد مباشر',
+            'source': 'Archive.org',
+            'hasTimings': false,
+            'urlTemplate': 'https://cdn.example.com/reciter1/{sss}.mp3',
+          },
+          <String, Object?>{
+            'id': 'remote_one',
+            'name': 'مكرر يجب تجاهله',
+            'source': 'Archive.org',
+            'hasTimings': true,
+            'urlTemplate': 'https://cdn.example.com/dup/{sss}.mp3',
+          },
+          <String, Object?>{
+            'id': 'remote_api',
+            'name': 'قارئ عبر الخادم',
+            'source': '',
+            'hasTimings': true,
+            'urlTemplate': null,
+          },
+          <String, Object?>{
+            'id': 'remote_empty_tpl',
+            'name': 'قارئ بقالب فارغ',
+            'source': 'MP3Quran',
+            'hasTimings': true,
+            'urlTemplate': '   ',
+          },
+          <String, Object?>{
+            'id': 'insecure_http',
+            'name': 'قارئ غير آمن',
+            'source': 'Example',
+            'hasTimings': false,
+            'urlTemplate': 'http://insecure.example.com/{sss}.mp3',
+          },
+          <String, Object?>{
+            'id': 'missing_token',
+            'name': 'قارئ بلا رمز',
+            'source': 'Example',
+            'hasTimings': false,
+            'urlTemplate': 'https://cdn.example.com/static.mp3',
+          },
+          <String, Object?>{
+            'id': 'bad id!',
+            'name': 'معرّف غير صالح',
+            'source': 'Example',
+            'hasTimings': false,
+            'urlTemplate': null,
+          },
+          <String, Object?>{
+            'id': 'bad_tpl_type',
+            'name': 'نوع قالب غير صالح',
+            'source': 'Example',
+            'hasTimings': false,
+            'urlTemplate': 123,
+          },
+          <String, Object?>{
+            'id': 'ctrl_name',
+            'name': 'اسم\nغير صالح',
+            'source': 'Example',
+            'hasTimings': false,
+            'urlTemplate': null,
+          },
+        ],
+      });
+
+      expect(parsed.length, 3);
+      expect(parsed[0].id, 'remote_one');
+      expect(parsed[0].urlTemplate, 'https://cdn.example.com/reciter1/{sss}.mp3');
+      expect(parsed[0].hasTimings, isFalse);
+      expect(parsed[0].sourceName, 'Archive.org');
+
+      expect(parsed[1].id, 'remote_api');
+      expect(parsed[1].urlTemplate, isNull);
+      expect(parsed[1].hasTimings, isTrue);
+      expect(parsed[1].sourceName, QuranFoundationRecitationSource.sourceName);
+
+      expect(parsed[2].id, 'remote_empty_tpl');
+      expect(parsed[2].urlTemplate, isNull);
+      expect(parsed[2].hasTimings, isTrue);
+      expect(parsed[2].sourceName, 'MP3Quran');
+
+      expect(parseRemoteReciters('invalid'), isEmpty);
+      expect(parseRemoteReciters(<String, Object?>{'reciters': 'not-a-list'}), isEmpty);
+    });
+
+    test('mergeReciterCatalog يدمج دون تكرار ويحافظ على القرّاء المدمجين عند التعارض', () {
+      final merged = mergeReciterCatalog(
+        remote: const <ReciterCatalogEntry>[
+          ReciterCatalogEntry(
+            id: 'mustafa_ismail',
+            shortName: 'تعارض مدمج',
+            sourceName: 'Other',
+            hasTimings: false,
+          ),
+          ReciterCatalogEntry(
+            id: 'remote_new',
+            shortName: 'قارئ جديد',
+            sourceName: 'RemoteLib',
+            hasTimings: false,
+            urlTemplate: 'https://cdn.example.com/new/{sss}.mp3',
+          ),
+        ],
+      );
+
+      expect(merged.length, RecitationReciter.values.length + 1);
+      final mustafa = merged.firstWhere((e) => e.id == 'mustafa_ismail');
+      expect(mustafa.isRemote, isFalse);
+      expect(mustafa.shortName, RecitationReciter.mustafaIsmail.shortName);
+      expect(mustafa.hasTimings, isTrue);
+      expect(merged.where((e) => e.id == 'mustafa_ismail').length, 1);
+
+      final added = merged.last;
+      expect(added.id, 'remote_new');
+      expect(added.isRemote, isTrue);
+      expect(added.hasUrlTemplate, isTrue);
+    });
+
+    test('QuranFoundationRecitationSource.fetchRecitersList يرسل list=true ويرفض الأخطاء', () async {
+      Map<String, Object?>? capturedBody;
+      String? capturedApiKey;
+      String? capturedContentType;
+
+      final source = QuranFoundationRecitationSource(
+        endpoint: 'https://api.example.com/functions/v1/swift-api',
+        apiKey: 'test-key-123',
+        httpClientFactory: () => _FakeHttpClient((uri, req) async {
+          capturedApiKey = req.headers.value('apikey');
+          capturedContentType =
+              req.headers.value(HttpHeaders.contentTypeHeader);
+          capturedBody = jsonDecode(utf8.decode(req.writtenBytes))
+              as Map<String, Object?>;
+          return _FakeHttpClientResponse(
+            statusCode: 200,
+            body: jsonEncode(<String, Object?>{
+              'reciters': <Object?>[
+                <String, Object?>{
+                  'id': 'remote_fetch',
+                  'name': 'قارئ الخادم',
+                  'source': 'Quran Foundation',
+                  'hasTimings': true,
+                  'urlTemplate': null,
+                },
+              ],
+            }),
+          );
+        }),
+      );
+
+      final fetched = await source.fetchRecitersList();
+      expect(capturedApiKey, 'test-key-123');
+      expect(capturedContentType, 'application/json');
+      expect(capturedBody, <String, Object?>{'list': true});
+      expect(fetched.length, 1);
+      expect(fetched.first.id, 'remote_fetch');
+
+      final failingSource = QuranFoundationRecitationSource(
+        endpoint: 'https://api.example.com/functions/v1/swift-api',
+        apiKey: 'test-key-123',
+        httpClientFactory: () => _FakeHttpClient(
+          (_, __) async =>
+              _FakeHttpClientResponse(statusCode: 503, body: 'unavailable'),
+        ),
+      );
+      await expectLater(
+        failingSource.fetchRecitersList(),
+        throwsA(isA<RecitationException>()),
+      );
+
+      final badPayloadSource = QuranFoundationRecitationSource(
+        endpoint: 'https://api.example.com/functions/v1/swift-api',
+        apiKey: 'test-key-123',
+        httpClientFactory: () => _FakeHttpClient(
+          (_, __) async =>
+              _FakeHttpClientResponse(statusCode: 200, body: '{"ok":true}'),
+        ),
+      );
+      await expectLater(
+        badPayloadSource.fetchRecitersList(),
+        throwsA(isA<RecitationException>()),
+      );
+    });
+
+    test('حفظ آخر قائمة قراء بعيدة والرجوع إليها عند فشل التحديث', () async {
+      const cachedEntry = ReciterCatalogEntry(
+        id: 'cached_reciter',
+        shortName: 'قارئ محفوظ',
+        sourceName: 'Archive.org',
+        hasTimings: false,
+        urlTemplate: 'https://cdn.example.com/cached/{sss}.mp3',
+      );
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await QuranRecitationService.saveRemoteReciters(
+        const <ReciterCatalogEntry>[cachedEntry],
+      );
+      await QuranRecitationService.saveReciterId('cached_reciter');
+
+      final loadedList = await QuranRecitationService.loadSavedRemoteReciters();
+      expect(loadedList.length, 1);
+      expect(loadedList.first.id, 'cached_reciter');
+      expect(loadedList.first.urlTemplate, cachedEntry.urlTemplate);
+      expect(
+        await QuranRecitationService.loadSavedReciterId(),
+        'cached_reciter',
+      );
+
+      // إدخال رابط http غير آمن في التخزين يجب أن يُرفض عند القراءة.
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        QuranRecitationService.remoteRecitersCacheKey: jsonEncode(
+          <String, Object?>{
+            'reciters': <Object?>[
+              <String, Object?>{
+                'id': 'bad_cached',
+                'name': 'غير آمن',
+                'source': 'X',
+                'hasTimings': false,
+                'urlTemplate': 'http://evil.example.com/{sss}.mp3',
+              },
+              cachedEntry.toJson(),
+            ],
+          },
+        ),
+      });
+      final sanitizedLoaded =
+          await QuranRecitationService.loadSavedRemoteReciters();
+      expect(sanitizedLoaded.map((e) => e.id).toList(), <String>['cached_reciter']);
+
+      // عند فشل fetchRecitersList تبقى القائمة المحفوظة كما هي دون فقدان.
+      final updatedRemote = <List<ReciterCatalogEntry>>[];
+      final failingCatalog = _FakeCatalogRecitationSource(
+        listFetcher: () async => throw const RecitationException(
+          RecitationErrorKind.networkUnavailable,
+          'offline',
+        ),
+      );
+      final controller = QuranRecitationController(
+        surahNumber: 1,
+        surahName: 'الفاتحة',
+        initialReciterId: 'cached_reciter',
+        initialRemoteReciters: sanitizedLoaded,
+        onRemoteRecitersUpdated: (list) async => updatedRemote.add(list),
+        source: failingCatalog,
+        engine: _FakeAudioEngine(),
+        autoAdvance: false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.refreshRecitersCatalog();
+      expect(failingCatalog.listCalls, 1);
+      expect(updatedRemote, isEmpty);
+      expect(controller.activeReciterId, 'cached_reciter');
+      expect(
+        controller.reciterCatalog.any((e) => e.id == 'cached_reciter'),
+        isTrue,
+      );
+    });
+
+    test('تشغيل قارئ بعيد مع urlTemplate دون استدعاء swift-api ومع تحديث إشعار الخلفية', () async {
+      const remoteDirect = ReciterCatalogEntry(
+        id: 'remote_direct',
+        shortName: 'السيد علي الموسوي',
+        sourceName: 'Archive.org',
+        hasTimings: false,
+        urlTemplate: 'https://archive.org/download/remote_item/{sss}.mp3',
+      );
+      final source = _FakeCatalogRecitationSource(
+        listFetcher: () async => const <ReciterCatalogEntry>[remoteDirect],
+      );
+      final engine = _FakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 1,
+        surahName: 'الفاتحة',
+        initialReciterId: remoteDirect.id,
+        initialRemoteReciters: const <ReciterCatalogEntry>[remoteDirect],
+        source: source,
+        engine: engine,
+        autoAdvance: false,
+      );
+      final handler = QuranRecitationAudioHandler(controller);
+      addTearDown(() async {
+        await handler.stop();
+        controller.dispose();
+      });
+
+      await controller.play();
+      expect(source.resolveCalls, 0);
+      expect(
+        engine.lastPlayedUrl,
+        'https://archive.org/download/remote_item/001.mp3',
+      );
+      expect(controller.activeAyahRef, isNull);
+      expect(controller.sourceAttribution, contains('Archive.org'));
+      expect(handler.mediaItem.value?.artist, 'السيد علي الموسوي');
+      expect(handler.mediaItem.value?.album, 'القرآن الكريم • Archive.org');
+
+      await controller.nextSurah();
+      expect(source.resolveCalls, 0);
+      expect(
+        engine.lastPlayedUrl,
+        'https://archive.org/download/remote_item/002.mp3',
+      );
+    });
+
+    test('تشغيل قارئ بعيد بدون urlTemplate يستدعي swift-api ويعزل الكاش ويُفعّل التوقيتات', () async {
+      const remoteApi = ReciterCatalogEntry(
+        id: 'remote_timed',
+        shortName: 'قارئ بتتبع',
+        sourceName: 'Quran Foundation',
+        hasTimings: true,
+        urlTemplate: null,
+      );
+      final source = _FakeCatalogRecitationSource(
+        trackByIdBuilder: (surah, reciterId) async => RecitationTrack(
+          audioUrl: 'https://cdn.example.com/$reciterId/$surah.mp3',
+          sourceName: 'MP3Quran',
+          timestamps: const <AyahTimestamp>[
+            AyahTimestamp(
+              surahNumber: 1,
+              ayahNumber: 1,
+              timestampFromMs: 0,
+              timestampToMs: 4000,
+            ),
+            AyahTimestamp(
+              surahNumber: 1,
+              ayahNumber: 2,
+              timestampFromMs: 4000,
+              timestampToMs: 9000,
+            ),
+          ],
+        ),
+      );
+      final engine = _FakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 1,
+        surahName: 'الفاتحة',
+        initialReciterId: remoteApi.id,
+        initialRemoteReciters: const <ReciterCatalogEntry>[remoteApi],
+        source: source,
+        engine: engine,
+        autoAdvance: false,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.play();
+      expect(source.callsByIdKey[(remoteApi.id, 1)], 1);
+      expect(
+        engine.lastPlayedUrl,
+        'https://cdn.example.com/remote_timed/1.mp3',
+      );
+      expect(controller.sourceAttribution, contains('MP3Quran'));
+
+      engine.emitPosition(const Duration(milliseconds: 5000));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.activeAyahRef, '1:2');
+
+      // التبديل إلى قارئ مدمج ثم العودة يستخدم الكاش المعزول دون طلب إضافي.
+      await controller.selectReciter(RecitationReciter.abdulbasit);
+      expect(source.callsByIdKey[(RecitationReciter.abdulbasit.id, 1)], 1);
+      await controller.selectReciterEntry(remoteApi);
+      expect(source.callsByIdKey[(remoteApi.id, 1)], 1);
+    });
+
+    testWidgets('القراء البعيدون يظهرون مع المدمجين مع بحث وتصفية واختيار في RecitationPlayerSheet', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      const remoteEntry = ReciterCatalogEntry(
+        id: 'remote_husseini',
+        shortName: 'حسن الحسيني',
+        sourceName: 'Archive.org',
+        hasTimings: false,
+        urlTemplate: 'https://archive.org/download/husseini/{sss}.mp3',
+      );
+      final savedIds = <String>[];
+      final source = _FakeCatalogRecitationSource(
+        listFetcher: () async => const <ReciterCatalogEntry>[remoteEntry],
+      );
+      final engine = _FakeAudioEngine();
+      final controller = QuranRecitationController(
+        surahNumber: 1,
+        surahName: 'الفاتحة',
+        initialRemoteReciters: const <ReciterCatalogEntry>[remoteEntry],
+        onReciterIdChanged: (id) async => savedIds.add(id),
+        source: source,
+        engine: engine,
+        autoAdvance: false,
+      );
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        _wrapRtl(RecitationPlayerSheet(controller: controller)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('reciter_picker_button')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('reciter_filter_without_timings')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('reciter_search_field')),
+        'الحسينى',
+      );
+      await tester.pumpAndSettle();
+
+      final remoteOption =
+          find.byKey(const ValueKey<String>('reciter_option_remote_husseini'));
+      expect(remoteOption, findsOneWidget);
+      expect(
+        find.descendant(of: remoteOption, matching: find.text('بدون تتبع')),
+        findsOneWidget,
+      );
+
+      await tester.tap(remoteOption);
+      await tester.pumpAndSettle();
+
+      expect(controller.activeReciterId, 'remote_husseini');
+      expect(savedIds, <String>['remote_husseini']);
+      expect(
+        engine.lastPlayedUrl,
+        'https://archive.org/download/husseini/001.mp3',
+      );
+      expect(source.resolveCalls, 0);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
+
+class _FakeCatalogRecitationSource
+    implements QuranRecitationReciterSource, QuranRecitationCatalogSource {
+  _FakeCatalogRecitationSource({
+    this.listFetcher,
+    this.trackByIdBuilder,
+  });
+
+  final Future<List<ReciterCatalogEntry>> Function()? listFetcher;
+  final Future<RecitationTrack> Function(int surahNumber, String reciterId)?
+      trackByIdBuilder;
+  final Map<(String, int), int> callsByIdKey = <(String, int), int>{};
+  int listCalls = 0;
+  int resolveCalls = 0;
+
+  @override
+  RecitationSourceInfo get info => const RecitationSourceInfo(
+        id: 'fake_catalog_source',
+        name: QuranFoundationRecitationSource.attributionText,
+        isEnabled: true,
+      );
+
+  @override
+  Future<List<ReciterCatalogEntry>> fetchRecitersList() async {
+    listCalls++;
+    final fetcher = listFetcher;
+    if (fetcher != null) {
+      return fetcher();
+    }
+    return const <ReciterCatalogEntry>[];
+  }
+
+  @override
+  Future<String> resolveAudioUrl(int surahNumber) async {
+    final track = await resolveTrack(surahNumber);
+    return track.audioUrl;
+  }
+
+  @override
+  Future<RecitationTrack> resolveTrack(int surahNumber) {
+    return resolveTrackForReciter(
+      surahNumber,
+      reciter: RecitationReciter.defaultReciter,
+    );
+  }
+
+  @override
+  Future<RecitationTrack> resolveTrackForReciter(
+    int surahNumber, {
+    required RecitationReciter reciter,
+  }) {
+    return resolveTrackForReciterId(
+      surahNumber,
+      reciterId: reciter.id,
+      fallbackSourceName: reciter.sourceName,
+    );
+  }
+
+  @override
+  Future<RecitationTrack> resolveTrackForReciterId(
+    int surahNumber, {
+    required String reciterId,
+    String fallbackSourceName = QuranFoundationRecitationSource.sourceName,
+  }) async {
+    resolveCalls++;
+    final key = (reciterId, surahNumber);
+    callsByIdKey[key] = (callsByIdKey[key] ?? 0) + 1;
+    final builder = trackByIdBuilder;
+    if (builder != null) {
+      return builder(surahNumber, reciterId);
+    }
+    return RecitationTrack(
+      audioUrl: 'https://cdn.example.com/$reciterId/$surahNumber.mp3',
+      sourceName: fallbackSourceName,
+    );
+  }
 }
 
 class _PreloadableFakeAudioEngine extends _FakeAudioEngine

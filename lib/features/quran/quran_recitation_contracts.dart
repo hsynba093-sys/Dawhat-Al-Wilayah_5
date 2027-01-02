@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../../core/text/arabic_normalizer.dart';
+
 /// حالات تشغيل التلاوة الصوتية عبر الإنترنت.
 enum RecitationPlaybackStatus {
   idle,
@@ -12,33 +14,75 @@ enum RecitationPlaybackStatus {
   error,
 }
 
+/// تصفية قائمة القرّاء حسب توفّر تتبّع الآيات.
+enum ReciterTimingFilter {
+  all(id: 'all', label: 'الكل'),
+  withTimings(id: 'with_timings', label: 'مع تتبع'),
+  withoutTimings(id: 'without_timings', label: 'بدون تتبع');
+
+  const ReciterTimingFilter({
+    required this.id,
+    required this.label,
+  });
+
+  final String id;
+  final String label;
+
+  static const ReciterTimingFilter defaultFilter = ReciterTimingFilter.all;
+
+  /// تحويل آمن بقائمة سماح صارمة؛ يعيد [all] عند أي قيمة غير معروفة.
+  static ReciterTimingFilter fromId(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    for (final filter in ReciterTimingFilter.values) {
+      if (filter.id == normalized) {
+        return filter;
+      }
+    }
+    return defaultFilter;
+  }
+
+  bool matchesHasTimings(bool hasTimings) => switch (this) {
+        ReciterTimingFilter.all => true,
+        ReciterTimingFilter.withTimings => hasTimings,
+        ReciterTimingFilter.withoutTimings => !hasTimings,
+      };
+
+  bool matches(RecitationReciter reciter) =>
+      matchesHasTimings(reciter.hasTimings);
+}
+
 /// القرّاء المدعومون في مشغّل التلاوة (المصدر الوحيد للقائمة).
-/// لإضافة قارئ جديد لاحقاً: أضف عنصراً واحداً هنا فقط.
+/// لإضافة قارئ جديد لاحقاً: أضف عنصراً واحداً هنا فقط مع تحديد [hasTimings].
 enum RecitationReciter {
   abdulbasit(
     id: 'abdulbasit',
     shortName: 'عبد الباسط عبد الصمد (مرتل)',
     sourceName: QuranFoundationRecitationSource.sourceName,
+    hasTimings: true,
   ),
   abdulbasitMujawwad(
     id: 'abdulbasit_mujawwad',
     shortName: 'عبد الباسط عبد الصمد (مجوّد)',
     sourceName: QuranFoundationRecitationSource.sourceName,
+    hasTimings: true,
   ),
   minshawi(
     id: 'minshawi',
     shortName: 'محمد صديق المنشاوي (مرتل)',
     sourceName: QuranFoundationRecitationSource.sourceName,
+    hasTimings: true,
   ),
   mustafaIsmail(
     id: 'mustafa_ismail',
     shortName: 'مصطفى إسماعيل',
     sourceName: QuranFoundationRecitationSource.mp3QuranSourceName,
+    hasTimings: true,
   ),
   parhizgar(
     id: 'parhizgar',
     shortName: 'شهريار برهيزكار',
     sourceName: QuranFoundationRecitationSource.everyAyahSourceName,
+    hasTimings: true,
     everyAyahFolder: 'Parhizgar_48kbps',
     // تم التحقق من ملفات Parhizgar_48kbps على everyayah.com:
     // ملفات SSS000.mp3 غير موجودة (404)، وبداية السور SSS001.mp3 أطول لتضمّن البسملة فلا تُضاف 001001.mp3.
@@ -48,6 +92,7 @@ enum RecitationReciter {
     id: 'karim_mansoori',
     shortName: 'كريم منصوري',
     sourceName: QuranFoundationRecitationSource.everyAyahSourceName,
+    hasTimings: true,
     everyAyahFolder: 'Karim_Mansoori_40kbps',
     // تم التحقق من ملفات Karim_Mansoori_40kbps على everyayah.com:
     // ملفات SSS000.mp3 متوفرة (200) لجميع السور 2..114 عدا التوبة (9) والفاتحة (1).
@@ -57,30 +102,35 @@ enum RecitationReciter {
     id: 'amer_alkazemi',
     shortName: 'عامر الكاظمي',
     sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    hasTimings: false,
     archiveItemId: '20231228_20231228_1305',
   ),
   sadatFatemi(
     id: 'sadat_fatemi',
     shortName: 'مرتضى سادات فاطمي',
     sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    hasTimings: false,
     archiveItemId: 'faERYITUOTIYRYTTUIUYEREtimi002',
   ),
   abbasEmamJomeh(
     id: 'abbas_emam_jomeh',
     shortName: 'عباس إمام جمعة',
     sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    hasTimings: false,
     archiveItemId: 'Abbas-Jum3a',
   ),
   maythamAltammar(
     id: 'maytham_altammar',
     shortName: 'ميثم التمار',
     sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    hasTimings: false,
     archiveItemId: 'Quran_maythamAlTammar',
   ),
   moatazAghaei(
     id: 'moataz_aghaei',
     shortName: 'معتز آقايي',
     sourceName: QuranFoundationRecitationSource.archiveOrgSourceName,
+    hasTimings: false,
     archiveItemId: '3425687980967656789855623554657688',
   );
 
@@ -88,6 +138,7 @@ enum RecitationReciter {
     required this.id,
     required this.shortName,
     required this.sourceName,
+    required this.hasTimings,
     this.everyAyahFolder,
     this.hasSeparateBasmalaFile = false,
     this.archiveItemId,
@@ -96,6 +147,7 @@ enum RecitationReciter {
   final String id;
   final String shortName;
   final String sourceName;
+  final bool hasTimings;
   final String? everyAyahFolder;
   final bool hasSeparateBasmalaFile;
   final String? archiveItemId;
@@ -115,6 +167,236 @@ enum RecitationReciter {
     }
     return defaultReciter;
   }
+}
+
+/// يصفّي قائمة القرّاء حسب خيار التتبع ونص البحث المطبَّع بالعربية.
+List<RecitationReciter> filterReciters({
+  Iterable<RecitationReciter> reciters = RecitationReciter.values,
+  ReciterTimingFilter filter = ReciterTimingFilter.all,
+  String query = '',
+}) {
+  final normalizedQuery = ArabicNormalizer.normalize(query);
+  return <RecitationReciter>[
+    for (final reciter in reciters)
+      if (filter.matches(reciter) &&
+          (normalizedQuery.isEmpty ||
+              ArabicNormalizer.normalize(reciter.shortName)
+                  .contains(normalizedQuery) ||
+              ArabicNormalizer.normalize(reciter.sourceName)
+                  .contains(normalizedQuery)))
+        reciter,
+  ];
+}
+
+final RegExp _remoteReciterIdPattern = RegExp(r'^[a-z0-9_-]{1,64}$');
+final RegExp _controlCharsPattern = RegExp(r'[\x00-\x1F\x7F]');
+const int _maxRemoteReciters = 200;
+const int _maxReciterNameLength = 100;
+const int _maxUrlTemplateLength = 512;
+
+/// يتحقق من معرّف القارئ بقائمة سماح صارمة.
+String? sanitizeReciterId(Object? raw) {
+  if (raw is! String) {
+    return null;
+  }
+  final normalized = raw.trim().toLowerCase();
+  if (!_remoteReciterIdPattern.hasMatch(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
+/// يتحقق من قالب رابط السورة: HTTPS فقط، يحتوي `{sss}`، بدون فراغات أو محارف تحكم.
+/// يعيد القالب المنظّف أو `null` إذا كان غير صالح.
+String? validateHttpsUrlTemplate(Object? raw) {
+  if (raw is! String) {
+    return null;
+  }
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty ||
+      trimmed.length > _maxUrlTemplateLength ||
+      RegExp(r'\s').hasMatch(trimmed) ||
+      _controlCharsPattern.hasMatch(trimmed) ||
+      !trimmed.contains('{sss}')) {
+    return null;
+  }
+  final sampleFirst = validateHttpsAudioUrl(trimmed.replaceAll('{sss}', '001'));
+  final sampleLast = validateHttpsAudioUrl(trimmed.replaceAll('{sss}', '114'));
+  if (sampleFirst == null || sampleLast == null) {
+    return null;
+  }
+  return trimmed;
+}
+
+/// يبني رابط HTTPS مباشر لسورة محددة من قالب يحتوي `{sss}`.
+String? buildUrlTemplateSurahUrl(String template, int surahNumber) {
+  if (surahNumber < 1 || surahNumber > 114) {
+    return null;
+  }
+  final validTemplate = validateHttpsUrlTemplate(template);
+  if (validTemplate == null) {
+    return null;
+  }
+  final sss = surahNumber.toString().padLeft(3, '0');
+  return validateHttpsAudioUrl(validTemplate.replaceAll('{sss}', sss));
+}
+
+/// عنصر موحّد في قائمة القرّاء (يدعم القرّاء المدمجين والقادمين من الخادم).
+class ReciterCatalogEntry {
+  const ReciterCatalogEntry({
+    required this.id,
+    required this.shortName,
+    required this.sourceName,
+    required this.hasTimings,
+    this.urlTemplate,
+    this.builtIn,
+  });
+
+  factory ReciterCatalogEntry.fromBuiltIn(RecitationReciter reciter) {
+    return ReciterCatalogEntry(
+      id: reciter.id,
+      shortName: reciter.shortName,
+      sourceName: reciter.sourceName,
+      hasTimings: reciter.hasTimings,
+      builtIn: reciter,
+    );
+  }
+
+  final String id;
+  final String shortName;
+  final String sourceName;
+  final bool hasTimings;
+  final String? urlTemplate;
+  final RecitationReciter? builtIn;
+
+  bool get isRemote => builtIn == null;
+  bool get hasUrlTemplate => urlTemplate != null;
+  bool get isAyahByAyah => builtIn?.isAyahByAyah ?? false;
+  bool get isDirectSurah => (builtIn?.isDirectSurah ?? false) || hasUrlTemplate;
+
+  String? buildDirectSurahUrl(int surahNumber) {
+    final local = builtIn;
+    if (local != null && local.isDirectSurah) {
+      return buildArchiveOrgSurahUrl(local, surahNumber);
+    }
+    final template = urlTemplate;
+    if (template != null) {
+      return buildUrlTemplateSurahUrl(template, surahNumber);
+    }
+    return null;
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'id': id,
+        'name': shortName,
+        'source': sourceName,
+        'hasTimings': hasTimings,
+        'urlTemplate': urlTemplate,
+      };
+}
+
+/// يحلّل رد `swift-api` لطلب `{"list": true}` بأمان صارم (HTTPS فقط، حدود للحجم، منع التكرار).
+List<ReciterCatalogEntry> parseRemoteReciters(Object? raw) {
+  if (raw is! Map<Object?, Object?>) {
+    return const <ReciterCatalogEntry>[];
+  }
+  final list = raw['reciters'];
+  if (list is! List<Object?>) {
+    return const <ReciterCatalogEntry>[];
+  }
+  final result = <ReciterCatalogEntry>[];
+  final seen = <String>{};
+  for (final item in list) {
+    if (result.length >= _maxRemoteReciters) {
+      break;
+    }
+    if (item is! Map<Object?, Object?>) {
+      continue;
+    }
+    final id = sanitizeReciterId(item['id']);
+    if (id == null || seen.contains(id)) {
+      continue;
+    }
+    final rawName = item['name'];
+    if (rawName is! String) {
+      continue;
+    }
+    final name = rawName.trim();
+    if (name.isEmpty ||
+        name.length > _maxReciterNameLength ||
+        _controlCharsPattern.hasMatch(name)) {
+      continue;
+    }
+    final source = sanitizeRecitationSource(
+      item['source'],
+      fallback: QuranFoundationRecitationSource.sourceName,
+    );
+    final rawHasTimings = item['hasTimings'];
+    final hasTimings = rawHasTimings is bool ? rawHasTimings : false;
+
+    final rawTemplate = item['urlTemplate'];
+    String? urlTemplate;
+    if (rawTemplate != null) {
+      if (rawTemplate is! String) {
+        continue;
+      }
+      if (rawTemplate.trim().isNotEmpty) {
+        urlTemplate = validateHttpsUrlTemplate(rawTemplate);
+        if (urlTemplate == null) {
+          // رفض القالب غير الآمن (مثل http:// أو الناقص {sss}) بدلاً من قبوله.
+          continue;
+        }
+      }
+    }
+
+    seen.add(id);
+    result.add(
+      ReciterCatalogEntry(
+        id: id,
+        shortName: name,
+        sourceName: source,
+        hasTimings: hasTimings,
+        urlTemplate: urlTemplate,
+      ),
+    );
+  }
+  return List<ReciterCatalogEntry>.unmodifiable(result);
+}
+
+/// يدمج قائمة القرّاء المدمجين مع القرّاء القادمين من الخادم دون تكرار.
+/// عند تعارض المعرّف، يبقى القارئ المدمج للحفاظ على إعداداته المحلية الموثقة.
+List<ReciterCatalogEntry> mergeReciterCatalog({
+  Iterable<RecitationReciter> builtIn = RecitationReciter.values,
+  Iterable<ReciterCatalogEntry> remote = const <ReciterCatalogEntry>[],
+}) {
+  final merged = <ReciterCatalogEntry>[];
+  final seen = <String>{};
+  for (final reciter in builtIn) {
+    if (seen.add(reciter.id)) {
+      merged.add(ReciterCatalogEntry.fromBuiltIn(reciter));
+    }
+  }
+  for (final entry in remote) {
+    final normalizedId = sanitizeReciterId(entry.id);
+    if (normalizedId == null || !seen.add(normalizedId)) {
+      continue;
+    }
+    if (entry.urlTemplate != null &&
+        validateHttpsUrlTemplate(entry.urlTemplate) == null) {
+      continue;
+    }
+    merged.add(
+      ReciterCatalogEntry(
+        id: normalizedId,
+        shortName: entry.shortName,
+        sourceName: entry.sourceName,
+        hasTimings: entry.hasTimings,
+        urlTemplate: entry.urlTemplate,
+        builtIn: entry.builtIn,
+      ),
+    );
+  }
+  return List<ReciterCatalogEntry>.unmodifiable(merged);
 }
 
 /// تصنيف أخطاء التلاوة لعرض رسائل واضحة ومناسبة للمستخدم.
@@ -583,8 +865,20 @@ abstract class QuranRecitationReciterSource
   });
 }
 
+/// واجهة اختيارية لجلب قائمة القرّاء الديناميكية وحلّ مسارات القرّاء بالمعرّف النصي.
+abstract class QuranRecitationCatalogSource {
+  Future<List<ReciterCatalogEntry>> fetchRecitersList();
+
+  Future<RecitationTrack> resolveTrackForReciterId(
+    int surahNumber, {
+    required String reciterId,
+    String fallbackSourceName = QuranFoundationRecitationSource.sourceName,
+  });
+}
+
 /// مصدر التلاوة الافتراضي عبر واجهة Quran Foundation (عبد الباسط / المنشاوي - مرتل).
-class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
+class QuranFoundationRecitationSource
+    implements QuranRecitationReciterSource, QuranRecitationCatalogSource {
   const QuranFoundationRecitationSource({
     this.endpoint = defaultEndpoint,
     this.apiKey = defaultApiKey,
@@ -620,6 +914,17 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
       fallback: reciter.sourceName,
     );
     return '${reciter.shortName} - المصدر: $resolvedSource';
+  }
+
+  static String attributionForEntry(
+    ReciterCatalogEntry entry, {
+    String? sourceName,
+  }) {
+    final resolvedSource = sanitizeRecitationSource(
+      sourceName,
+      fallback: entry.sourceName,
+    );
+    return '${entry.shortName} - المصدر: $resolvedSource';
   }
 
   /// قائمة جميع القرّاء المفعّلين مجمّعةً حسب المصدر، مشتقة من [RecitationReciter.values].
@@ -665,14 +970,110 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
   }
 
   @override
+  Future<List<ReciterCatalogEntry>> fetchRecitersList() async {
+    final validEndpoint = validateHttpsAudioUrl(endpoint);
+    if (validEndpoint == null) {
+      throw const RecitationException(
+        RecitationErrorKind.invalidAudioUrl,
+        'Invalid recitation endpoint URL',
+      );
+    }
+
+    final client = (httpClientFactory ?? HttpClient.new)();
+    client.connectionTimeout = connectionTimeout;
+
+    try {
+      final request =
+          await client.postUrl(Uri.parse(validEndpoint)).timeout(requestTimeout);
+      request.headers.set('apikey', apiKey);
+      request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      final bodyBytes = utf8.encode(
+        jsonEncode(const <String, Object>{'list': true}),
+      );
+      request.contentLength = bodyBytes.length;
+      request.add(bodyBytes);
+
+      final response = await request.close().timeout(requestTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        await response.drain<void>().timeout(requestTimeout);
+        throw RecitationException(
+          RecitationErrorKind.sourceUnavailable,
+          'HTTP ${response.statusCode}',
+        );
+      }
+
+      final bytes = await _readBoundedBytes(response, maxResponseBytes)
+          .timeout(requestTimeout);
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map<Object?, Object?> ||
+          decoded['reciters'] is! List<Object?>) {
+        throw const RecitationException(
+          RecitationErrorKind.sourceUnavailable,
+          'Unexpected reciters list payload',
+        );
+      }
+      return parseRemoteReciters(decoded);
+    } on RecitationException {
+      rethrow;
+    } on SocketException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.networkUnavailable,
+        e.message,
+      );
+    } on HandshakeException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.networkUnavailable,
+        e.message,
+      );
+    } on HttpException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.networkUnavailable,
+        e.message,
+      );
+    } on TimeoutException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.networkUnavailable,
+        e.message ?? 'Request timed out',
+      );
+    } on FormatException catch (e) {
+      throw RecitationException(
+        RecitationErrorKind.sourceUnavailable,
+        e.message,
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  @override
   Future<RecitationTrack> resolveTrackForReciter(
     int surahNumber, {
     required RecitationReciter reciter,
+  }) {
+    return resolveTrackForReciterId(
+      surahNumber,
+      reciterId: reciter.id,
+      fallbackSourceName: reciter.sourceName,
+    );
+  }
+
+  @override
+  Future<RecitationTrack> resolveTrackForReciterId(
+    int surahNumber, {
+    required String reciterId,
+    String fallbackSourceName = sourceName,
   }) async {
     if (surahNumber < 1 || surahNumber > 114) {
       throw const RecitationException(
         RecitationErrorKind.sourceUnavailable,
         'Surah number out of range',
+      );
+    }
+    final validReciterId = sanitizeReciterId(reciterId);
+    if (validReciterId == null) {
+      throw const RecitationException(
+        RecitationErrorKind.sourceUnavailable,
+        'Invalid reciter identifier',
       );
     }
 
@@ -694,7 +1095,7 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
       request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       final bodyBytes = utf8.encode(jsonEncode(<String, Object>{
         'chapter': surahNumber,
-        'reciter': reciter.id,
+        'reciter': validReciterId,
       }));
       request.contentLength = bodyBytes.length;
       request.add(bodyBytes);
@@ -735,7 +1136,7 @@ class QuranFoundationRecitationSource implements QuranRecitationReciterSource {
       }
       final resolvedSource = sanitizeRecitationSource(
         decoded['source'],
-        fallback: reciter.sourceName,
+        fallback: fallbackSourceName,
       );
       final timestamps = parseAyahTimestamps(
         decoded['timestamps'],

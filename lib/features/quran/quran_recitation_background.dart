@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -21,7 +22,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
 
   final QuranRecitationController controller;
   int? _lastMediaSurah;
-  RecitationReciter? _lastMediaReciter;
+  String? _lastMediaReciterId;
   String? _lastMediaSource;
   String? _lastMediaTitle;
   Duration? _lastMediaDuration;
@@ -36,7 +37,7 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _syncFromController() {
     final surahNum = controller.surahNumber;
-    final reciter = controller.reciter;
+    final entry = controller.activeReciterEntry;
     final sourceName = controller.currentSourceName;
     final rawName = controller.surahName.trim();
     final displaySurahName = QuranService.normalizeDisplaySurahName(
@@ -48,23 +49,23 @@ class QuranRecitationAudioHandler extends BaseAudioHandler with SeekHandler {
     final duration = state.duration > Duration.zero ? state.duration : null;
 
     final mediaChanged = _lastMediaSurah != surahNum ||
-        _lastMediaReciter != reciter ||
+        _lastMediaReciterId != entry.id ||
         _lastMediaSource != sourceName ||
         _lastMediaTitle != title ||
         _lastMediaDuration != duration;
     if (mediaChanged) {
       _lastMediaSurah = surahNum;
-      _lastMediaReciter = reciter;
+      _lastMediaReciterId = entry.id;
       _lastMediaSource = sourceName;
       _lastMediaTitle = title;
       _lastMediaDuration = duration;
       mediaItem.add(
         MediaItem(
-          id: 'surah_${reciter.id}_$surahNum',
+          id: 'surah_${entry.id}_$surahNum',
           title: title,
           displayTitle: title,
-          artist: reciter.shortName,
-          displaySubtitle: reciter.shortName,
+          artist: entry.shortName,
+          displaySubtitle: entry.shortName,
           album: 'القرآن الكريم • $sourceName',
           duration: duration,
         ),
@@ -208,6 +209,9 @@ class QuranRecitationService {
   static const String notificationChannelId = 'com.dawhatalwilayah.recitation';
   static const String notificationIconResource = 'drawable/ic_stat_recitation';
   static const String reciterPrefsKey = 'quran_recitation_reciter';
+  static const String reciterFilterPrefsKey = 'quran_recitation_reciter_filter';
+  static const String remoteRecitersCacheKey =
+      'quran_recitation_remote_reciters_v1';
 
   static Future<RecitationReciter> loadSavedReciter() async {
     try {
@@ -221,13 +225,100 @@ class QuranRecitationService {
     }
   }
 
-  static Future<void> saveReciter(RecitationReciter reciter) async {
+  static Future<String> loadSavedReciterId() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(reciterPrefsKey, reciter.id);
+      return sanitizeReciterId(prefs.getString(reciterPrefsKey)) ??
+          RecitationReciter.defaultReciter.id;
     } catch (error, stackTrace) {
       debugPrint(
-        'QuranRecitationService: saveReciter failed: $error\n$stackTrace',
+        'QuranRecitationService: loadSavedReciterId failed: $error\n$stackTrace',
+      );
+      return RecitationReciter.defaultReciter.id;
+    }
+  }
+
+  static Future<void> saveReciter(RecitationReciter reciter) =>
+      saveReciterId(reciter.id);
+
+  static Future<void> saveReciterId(String reciterId) async {
+    final validId = sanitizeReciterId(reciterId);
+    if (validId == null) {
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(reciterPrefsKey, validId);
+    } catch (error, stackTrace) {
+      debugPrint(
+        'QuranRecitationService: saveReciterId failed: $error\n$stackTrace',
+      );
+    }
+  }
+
+  static Future<List<ReciterCatalogEntry>> loadSavedRemoteReciters() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(remoteRecitersCacheKey);
+      if (raw == null || raw.isEmpty ||
+          raw.length > QuranFoundationRecitationSource.maxResponseBytes) {
+        return const <ReciterCatalogEntry>[];
+      }
+      return parseRemoteReciters(jsonDecode(raw));
+    } catch (error, stackTrace) {
+      debugPrint(
+        'QuranRecitationService: loadSavedRemoteReciters failed: $error\n$stackTrace',
+      );
+      return const <ReciterCatalogEntry>[];
+    }
+  }
+
+  static Future<void> saveRemoteReciters(
+    List<ReciterCatalogEntry> remoteReciters,
+  ) async {
+    try {
+      final payload = jsonEncode(<String, Object>{
+        'reciters': <Map<String, Object?>>[
+          for (final entry in remoteReciters)
+            if (entry.isRemote &&
+                (entry.urlTemplate == null ||
+                    validateHttpsUrlTemplate(entry.urlTemplate) != null))
+              entry.toJson(),
+        ],
+      });
+      if (payload.length > QuranFoundationRecitationSource.maxResponseBytes) {
+        return;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(remoteRecitersCacheKey, payload);
+    } catch (error, stackTrace) {
+      debugPrint(
+        'QuranRecitationService: saveRemoteReciters failed: $error\n$stackTrace',
+      );
+    }
+  }
+
+  static Future<ReciterTimingFilter> loadSavedReciterFilter() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return ReciterTimingFilter.fromId(
+        prefs.getString(reciterFilterPrefsKey),
+      );
+    } catch (error, stackTrace) {
+      debugPrint(
+        'QuranRecitationService: loadSavedReciterFilter failed: $error\n$stackTrace',
+      );
+      return ReciterTimingFilter.defaultFilter;
+    }
+  }
+
+  static Future<void> saveReciterFilter(ReciterTimingFilter filter) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(reciterFilterPrefsKey, filter.id);
+    } catch (error, stackTrace) {
+      debugPrint(
+        'QuranRecitationService: saveReciterFilter failed: $error\n$stackTrace',
       );
     }
   }
@@ -358,12 +449,19 @@ class QuranRecitationService {
     required int initialSurahNumber,
     required String initialSurahName,
   }) async {
-    final savedReciter = await loadSavedReciter();
+    final savedRemoteReciters = await loadSavedRemoteReciters();
+    final savedReciterId = await loadSavedReciterId();
+    final savedFilter = await loadSavedReciterFilter();
     final controller = QuranRecitationController(
       surahNumber: initialSurahNumber,
       surahName: initialSurahName,
-      initialReciter: savedReciter,
+      initialReciterId: savedReciterId,
+      initialRemoteReciters: savedRemoteReciters,
+      initialReciterFilter: savedFilter,
       onReciterChanged: saveReciter,
+      onReciterIdChanged: saveReciterId,
+      onReciterFilterChanged: saveReciterFilter,
+      onRemoteRecitersUpdated: saveRemoteReciters,
       source: const QuranFoundationRecitationSource(),
       engine: AudioplayersQuranEngine(),
       maxTransientRetries: 2,
@@ -381,6 +479,7 @@ class QuranRecitationService {
     await _initAudioService(controller);
 
     _controller = controller;
+    unawaited(controller.refreshRecitersCatalog());
     return controller;
   }
 

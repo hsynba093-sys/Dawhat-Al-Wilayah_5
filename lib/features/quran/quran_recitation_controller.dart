@@ -14,10 +14,17 @@ class QuranRecitationController extends ChangeNotifier {
     required int surahNumber,
     String surahName = '',
     RecitationReciter initialReciter = RecitationReciter.abdulbasit,
+    String? initialReciterId,
+    List<ReciterCatalogEntry> initialRemoteReciters =
+        const <ReciterCatalogEntry>[],
+    ReciterTimingFilter initialReciterFilter = ReciterTimingFilter.all,
     QuranRecitationSource? source,
     QuranAudioEngine? engine,
     Future<String?> Function(int surahNumber)? onChangeSurah,
     this.onReciterChanged,
+    this.onReciterIdChanged,
+    this.onReciterFilterChanged,
+    this.onRemoteRecitersUpdated,
     this.autoAdvance = true,
     this.maxTransientRetries = 0,
     this.retryBaseDelay = const Duration(milliseconds: 600),
@@ -27,13 +34,39 @@ class QuranRecitationController extends ChangeNotifier {
         _surahName = surahName.trim().isNotEmpty
             ? surahName.trim()
             : QuranSurahNames.nameFor(surahNumber.clamp(1, 114)),
-        _reciter = initialReciter,
+        _remoteReciters = List<ReciterCatalogEntry>.unmodifiable(
+          initialRemoteReciters,
+        ),
+        _catalog = mergeReciterCatalog(remote: initialRemoteReciters),
+        _activeReciterEntry = _resolveInitialEntry(
+          initialReciter: initialReciter,
+          initialReciterId: initialReciterId,
+          remoteReciters: initialRemoteReciters,
+        ),
+        _reciterFilter = initialReciterFilter,
         _source = source ?? const QuranFoundationRecitationSource(),
         _engine = engine ?? const NoOpAudioEngine(),
         _onChangeSurah = onChangeSurah {
     _positionSub = _engine.onPositionChanged.listen(_handlePositionChanged);
     _durationSub = _engine.onDurationChanged.listen(_handleDurationChanged);
     _completeSub = _engine.onComplete.listen((_) => _handleComplete());
+  }
+
+  static ReciterCatalogEntry _resolveInitialEntry({
+    required RecitationReciter initialReciter,
+    required String? initialReciterId,
+    required List<ReciterCatalogEntry> remoteReciters,
+  }) {
+    final normalizedId = sanitizeReciterId(initialReciterId);
+    if (normalizedId != null) {
+      final merged = mergeReciterCatalog(remote: remoteReciters);
+      for (final entry in merged) {
+        if (entry.id == normalizedId) {
+          return entry;
+        }
+      }
+    }
+    return ReciterCatalogEntry.fromBuiltIn(initialReciter);
   }
 
   static const double _duckVolume = 0.35;
@@ -57,22 +90,36 @@ class QuranRecitationController extends ChangeNotifier {
   /// رد نداء اختياري لتحرير جلسة الصوت عند الإيقاف الكامل.
   final Future<void> Function()? onAfterStop;
 
-  /// رد نداء اختياري لحفظ القارئ المختار عند تغييره.
+  /// رد نداء اختياري لحفظ القارئ المدمج المختار عند تغييره.
   final Future<void> Function(RecitationReciter reciter)? onReciterChanged;
+
+  /// رد نداء اختياري لحفظ معرّف القارئ (مدمج أو بعيد) عند تغييره.
+  final Future<void> Function(String reciterId)? onReciterIdChanged;
+
+  /// رد نداء اختياري لحفظ تصفية قائمة القرّاء عند تغييرها.
+  final Future<void> Function(ReciterTimingFilter filter)? onReciterFilterChanged;
+
+  /// رد نداء اختياري لحفظ آخر قائمة قرّاء قادمة من الخادم.
+  final Future<void> Function(List<ReciterCatalogEntry> remoteReciters)?
+      onRemoteRecitersUpdated;
 
   Future<String?> Function(int surahNumber)? _onChangeSurah;
 
-  final Map<(RecitationReciter, int), RecitationTrack> _trackCache =
-      <(RecitationReciter, int), RecitationTrack>{};
-  final Map<(RecitationReciter, int), Future<RecitationTrack>>
-      _inFlightResolves = <(RecitationReciter, int), Future<RecitationTrack>>{};
+  final Map<(String, int), RecitationTrack> _trackCache =
+      <(String, int), RecitationTrack>{};
+  final Map<(String, int), Future<RecitationTrack>> _inFlightResolves =
+      <(String, int), Future<RecitationTrack>>{};
   List<AyahTimestamp> _currentTimestamps = const <AyahTimestamp>[];
   final ValueNotifier<String?> activeAyahRefNotifier =
       ValueNotifier<String?>(null);
   bool _visualTrackingEnabled = true;
   int _surahNumber;
   String _surahName;
-  RecitationReciter _reciter;
+  List<ReciterCatalogEntry> _remoteReciters;
+  List<ReciterCatalogEntry> _catalog;
+  ReciterCatalogEntry _activeReciterEntry;
+  ReciterTimingFilter _reciterFilter;
+  bool _isRefreshingCatalog = false;
   RecitationPlaybackState _playback = RecitationPlaybackState.initial;
   bool _hasLoadedCurrentUrl = false;
   bool _resumeAfterInterruption = false;
@@ -91,15 +138,22 @@ class QuranRecitationController extends ChangeNotifier {
 
   int get surahNumber => _surahNumber;
   String get surahName => _surahName;
-  RecitationReciter get reciter => _reciter;
+  RecitationReciter get reciter =>
+      _activeReciterEntry.builtIn ?? RecitationReciter.defaultReciter;
+  ReciterCatalogEntry get activeReciterEntry => _activeReciterEntry;
+  String get activeReciterId => _activeReciterEntry.id;
+  bool get isUsingRemoteReciter => _activeReciterEntry.isRemote;
+  List<ReciterCatalogEntry> get reciterCatalog => _catalog;
+  ReciterTimingFilter get reciterFilter => _reciterFilter;
   QuranRecitationSource get source => _source;
   String get currentSourceName =>
-      _currentTrackSourceName ?? _reciter.sourceName;
-  String get sourceAttribution => (_reciter.isAyahByAyah ||
-          _reciter.isDirectSurah ||
+      _currentTrackSourceName ?? _activeReciterEntry.sourceName;
+  String get sourceAttribution => (_activeReciterEntry.isAyahByAyah ||
+          _activeReciterEntry.isDirectSurah ||
+          _activeReciterEntry.isRemote ||
           _source is QuranFoundationRecitationSource)
-      ? QuranFoundationRecitationSource.attributionFor(
-          _reciter,
+      ? QuranFoundationRecitationSource.attributionForEntry(
+          _activeReciterEntry,
           sourceName: currentSourceName,
         )
       : _source.info.name;
@@ -267,13 +321,17 @@ class QuranRecitationController extends ChangeNotifier {
     if (_disposed || _engine is! PreloadableQuranAudioEngine) {
       return;
     }
+    final builtIn = _activeReciterEntry.builtIn;
     String? nextUrl;
     if (isAyahByAyahMode && _ayahQueueIndex + 1 < _ayahQueue.length) {
       nextUrl = _ayahQueue[_ayahQueueIndex + 1].audioUrl;
-    } else if (_reciter.isAyahByAyah && autoAdvance && canGoNext) {
+    } else if (builtIn != null &&
+        builtIn.isAyahByAyah &&
+        autoAdvance &&
+        canGoNext) {
       final nextSurah = _surahNumber + 1;
       final nextQueue = buildEveryAyahQueue(
-        reciter: _reciter,
+        reciter: builtIn,
         surahNumber: nextSurah,
         ayahCount: QuranSurahNames.ayahCountFor(nextSurah),
       );
@@ -292,13 +350,13 @@ class QuranRecitationController extends ChangeNotifier {
   }
 
   Future<void> _advanceToNextAyahInQueue() async {
-    final targetReciter = _reciter;
+    final targetEntry = _activeReciterEntry;
     final targetSurah = _surahNumber;
     final nextIndex = _ayahQueueIndex + 1;
     final opId = ++_loadOpId;
     await _playQueueItemAt(
       nextIndex,
-      targetReciter: targetReciter,
+      targetEntry: targetEntry,
       targetSurah: targetSurah,
       opId: opId,
     );
@@ -306,14 +364,14 @@ class QuranRecitationController extends ChangeNotifier {
 
   Future<void> _playQueueItemAt(
     int index, {
-    required RecitationReciter targetReciter,
+    required ReciterCatalogEntry targetEntry,
     required int targetSurah,
     required int opId,
   }) async {
     if (_disposed ||
         opId != _loadOpId ||
         _surahNumber != targetSurah ||
-        _reciter != targetReciter ||
+        _activeReciterEntry.id != targetEntry.id ||
         index < 0 ||
         index >= _ayahQueue.length) {
       return;
@@ -321,15 +379,15 @@ class QuranRecitationController extends ChangeNotifier {
     final item = _ayahQueue[index];
     _ayahQueueIndex = index;
     _pendingStartAyah = null;
-    _currentTrackSourceName = targetReciter.sourceName;
+    _currentTrackSourceName = targetEntry.sourceName;
     _syncActiveAyahForCurrentPosition();
 
     try {
-      await _playUrlWithRetry(item.audioUrl, targetReciter, targetSurah, opId);
+      await _playUrlWithRetry(item.audioUrl, targetEntry, targetSurah, opId);
       if (_disposed ||
           opId != _loadOpId ||
           _surahNumber != targetSurah ||
-          _reciter != targetReciter) {
+          _activeReciterEntry.id != targetEntry.id) {
         return;
       }
       _hasLoadedCurrentUrl = true;
@@ -371,10 +429,10 @@ class QuranRecitationController extends ChangeNotifier {
   }
 
   Future<RecitationTrack> _resolveValidatedTrackOnce(
-    RecitationReciter targetReciter,
+    ReciterCatalogEntry targetEntry,
     int targetSurah,
   ) {
-    final cacheKey = (targetReciter, targetSurah);
+    final cacheKey = (targetEntry.id, targetSurah);
     final cached = _trackCache[cacheKey];
     if (cached != null) {
       return Future<RecitationTrack>.value(cached);
@@ -385,10 +443,17 @@ class QuranRecitationController extends ChangeNotifier {
     }
 
     final Future<RecitationTrack> rawFuture;
-    if (_source is QuranRecitationReciterSource) {
+    final builtIn = targetEntry.builtIn;
+    if (builtIn != null && _source is QuranRecitationReciterSource) {
       rawFuture = _source.resolveTrackForReciter(
         targetSurah,
-        reciter: targetReciter,
+        reciter: builtIn,
+      );
+    } else if (_source is QuranRecitationCatalogSource) {
+      rawFuture = _source.resolveTrackForReciterId(
+        targetSurah,
+        reciterId: targetEntry.id,
+        fallbackSourceName: targetEntry.sourceName,
       );
     } else if (_source is QuranRecitationTrackSource) {
       rawFuture = _source.resolveTrack(targetSurah);
@@ -424,7 +489,7 @@ class QuranRecitationController extends ChangeNotifier {
   }
 
   Future<RecitationTrack> _resolveTrackWithRetry(
-    RecitationReciter targetReciter,
+    ReciterCatalogEntry targetEntry,
     int targetSurah,
     int opId,
   ) async {
@@ -434,14 +499,14 @@ class QuranRecitationController extends ChangeNotifier {
       if (_disposed ||
           opId != _loadOpId ||
           _surahNumber != targetSurah ||
-          _reciter != targetReciter) {
+          _activeReciterEntry.id != targetEntry.id) {
         throw const RecitationException(
           RecitationErrorKind.unknown,
           'Superseded load operation',
         );
       }
       try {
-        return await _resolveValidatedTrackOnce(targetReciter, targetSurah);
+        return await _resolveValidatedTrackOnce(targetEntry, targetSurah);
       } catch (e) {
         lastError = e;
         final kind = _classifyError(e);
@@ -462,7 +527,7 @@ class QuranRecitationController extends ChangeNotifier {
 
   Future<void> _playUrlWithRetry(
     String url,
-    RecitationReciter targetReciter,
+    ReciterCatalogEntry targetEntry,
     int targetSurah,
     int opId,
   ) async {
@@ -472,7 +537,7 @@ class QuranRecitationController extends ChangeNotifier {
       if (_disposed ||
           opId != _loadOpId ||
           _surahNumber != targetSurah ||
-          _reciter != targetReciter) {
+          _activeReciterEntry.id != targetEntry.id) {
         return;
       }
       try {
@@ -503,24 +568,24 @@ class QuranRecitationController extends ChangeNotifier {
         !autoAdvance ||
         !isSourceEnabled ||
         !canGoNext ||
-        _reciter.isAyahByAyah ||
-        _reciter.isDirectSurah) {
+        _activeReciterEntry.isAyahByAyah ||
+        _activeReciterEntry.isDirectSurah) {
       return;
     }
-    final nextReciter = _reciter;
+    final nextEntry = _activeReciterEntry;
     final next = _surahNumber + 1;
-    final cacheKey = (nextReciter, next);
+    final cacheKey = (nextEntry.id, next);
     if (_trackCache.containsKey(cacheKey) ||
         _inFlightResolves.containsKey(cacheKey)) {
       return;
     }
     unawaited(
-      _resolveValidatedTrackOnce(nextReciter, next).then<void>(
+      _resolveValidatedTrackOnce(nextEntry, next).then<void>(
         (_) {},
         onError: (Object error, StackTrace stackTrace) {
           // الجلب المسبق تحسين اختياري ولا يؤثر على حالة السورة الحالية.
           debugPrint(
-            'QuranRecitationController: prefetch ${nextReciter.id}:$next failed: $error',
+            'QuranRecitationController: prefetch ${nextEntry.id}:$next failed: $error',
           );
         },
       ),
@@ -604,7 +669,7 @@ class QuranRecitationController extends ChangeNotifier {
     if (_disposed) {
       return;
     }
-    if (_reciter.isAyahByAyah && isAyahByAyahMode) {
+    if (_activeReciterEntry.isAyahByAyah && isAyahByAyahMode) {
       _hasLoadedCurrentUrl = false;
       _resumeAfterInterruption = false;
       final opId = ++_loadOpId;
@@ -623,13 +688,13 @@ class QuranRecitationController extends ChangeNotifier {
       }
       await _playQueueItemAt(
         _ayahQueueIndex,
-        targetReciter: _reciter,
+        targetEntry: _activeReciterEntry,
         targetSurah: _surahNumber,
         opId: opId,
       );
       return;
     }
-    _trackCache.remove((_reciter, _surahNumber));
+    _trackCache.remove((_activeReciterEntry.id, _surahNumber));
     _currentTrackSourceName = null;
     _currentTimestamps = const <AyahTimestamp>[];
     _setActiveAyahRef(null);
@@ -639,7 +704,7 @@ class QuranRecitationController extends ChangeNotifier {
   }
 
   Future<void> _loadAndPlayCurrentSurah({bool stopPrevious = false}) async {
-    final targetReciter = _reciter;
+    final targetEntry = _activeReciterEntry;
     final targetSurah = _surahNumber;
     final opId = ++_loadOpId;
     _keepForegroundWhileLoading = true;
@@ -659,7 +724,7 @@ class QuranRecitationController extends ChangeNotifier {
         if (_disposed ||
             opId != _loadOpId ||
             _surahNumber != targetSurah ||
-            _reciter != targetReciter) {
+            _activeReciterEntry.id != targetEntry.id) {
           return;
         }
       }
@@ -674,13 +739,14 @@ class QuranRecitationController extends ChangeNotifier {
       if (_disposed ||
           opId != _loadOpId ||
           _surahNumber != targetSurah ||
-          _reciter != targetReciter) {
+          _activeReciterEntry.id != targetEntry.id) {
         return;
       }
 
-      if (targetReciter.isAyahByAyah) {
+      final builtIn = targetEntry.builtIn;
+      if (builtIn != null && builtIn.isAyahByAyah) {
         final queue = buildEveryAyahQueue(
-          reciter: targetReciter,
+          reciter: builtIn,
           surahNumber: targetSurah,
           ayahCount: QuranSurahNames.ayahCountFor(targetSurah),
         );
@@ -692,7 +758,7 @@ class QuranRecitationController extends ChangeNotifier {
         }
         _ayahQueue = queue;
         _currentTimestamps = const <AyahTimestamp>[];
-        _currentTrackSourceName = targetReciter.sourceName;
+        _currentTrackSourceName = targetEntry.sourceName;
         final targetAyah = _pendingStartAyah;
         var startIndex = 0;
         if (targetAyah != null) {
@@ -703,29 +769,29 @@ class QuranRecitationController extends ChangeNotifier {
         }
         await _playQueueItemAt(
           startIndex,
-          targetReciter: targetReciter,
+          targetEntry: targetEntry,
           targetSurah: targetSurah,
           opId: opId,
         );
         return;
       }
 
-      if (targetReciter.isDirectSurah) {
+      if (targetEntry.isDirectSurah) {
         _clearAyahQueue();
-        final url = buildArchiveOrgSurahUrl(targetReciter, targetSurah);
+        final url = targetEntry.buildDirectSurahUrl(targetSurah);
         if (url == null) {
           throw const RecitationException(
             RecitationErrorKind.invalidAudioUrl,
-            'Invalid direct Archive.org surah URL',
+            'Invalid direct surah URL',
           );
         }
-        _currentTrackSourceName = targetReciter.sourceName;
+        _currentTrackSourceName = targetEntry.sourceName;
         _currentTimestamps = const <AyahTimestamp>[];
-        await _playUrlWithRetry(url, targetReciter, targetSurah, opId);
+        await _playUrlWithRetry(url, targetEntry, targetSurah, opId);
         if (_disposed ||
             opId != _loadOpId ||
             _surahNumber != targetSurah ||
-            _reciter != targetReciter) {
+            _activeReciterEntry.id != targetEntry.id) {
           return;
         }
         _pendingStartAyah = null;
@@ -742,11 +808,11 @@ class QuranRecitationController extends ChangeNotifier {
       }
 
       _clearAyahQueue();
-      final track = await _resolveTrackWithRetry(targetReciter, targetSurah, opId);
+      final track = await _resolveTrackWithRetry(targetEntry, targetSurah, opId);
       if (_disposed ||
           opId != _loadOpId ||
           _surahNumber != targetSurah ||
-          _reciter != targetReciter) {
+          _activeReciterEntry.id != targetEntry.id) {
         return;
       }
 
@@ -760,14 +826,14 @@ class QuranRecitationController extends ChangeNotifier {
 
       _currentTrackSourceName = sanitizeRecitationSource(
         track.sourceName,
-        fallback: targetReciter.sourceName,
+        fallback: targetEntry.sourceName,
       );
       _currentTimestamps = track.timestamps;
-      await _playUrlWithRetry(track.audioUrl, targetReciter, targetSurah, opId);
+      await _playUrlWithRetry(track.audioUrl, targetEntry, targetSurah, opId);
       if (_disposed ||
           opId != _loadOpId ||
           _surahNumber != targetSurah ||
-          _reciter != targetReciter) {
+          _activeReciterEntry.id != targetEntry.id) {
         return;
       }
 
@@ -783,7 +849,7 @@ class QuranRecitationController extends ChangeNotifier {
         if (_disposed ||
             opId != _loadOpId ||
             _surahNumber != targetSurah ||
-            _reciter != targetReciter) {
+            _activeReciterEntry.id != targetEntry.id) {
           return;
         }
       }
@@ -803,7 +869,7 @@ class QuranRecitationController extends ChangeNotifier {
       if (_disposed || opId != _loadOpId) {
         return;
       }
-      _trackCache.remove((targetReciter, targetSurah));
+      _trackCache.remove((targetEntry.id, targetSurah));
       _currentTrackSourceName = null;
       _currentTimestamps = const <AyahTimestamp>[];
       _setActiveAyahRef(null);
@@ -1075,12 +1141,87 @@ class QuranRecitationController extends ChangeNotifier {
     }
   }
 
-  /// يبدّل القارئ ويحفظ الاختيار ويوقف الصوت الحالي ثم يحمّل القارئ الجديد من نفس الآية إن كانت متاحة.
+  /// يحفظ تصفية قائمة القرّاء (الكل / مع تتبع / بدون تتبع) دون التأثير على الصوت الحالي.
+  Future<void> selectReciterFilter(ReciterTimingFilter next) async {
+    if (_disposed || next == _reciterFilter) {
+      return;
+    }
+    _reciterFilter = next;
+    _safeNotify();
+    final persistCallback = onReciterFilterChanged;
+    if (persistCallback != null) {
+      unawaited(
+        persistCallback(next).catchError((Object error, StackTrace stackTrace) {
+          debugPrint(
+            'QuranRecitationController: saving filter ${next.id} failed: $error',
+          );
+        }),
+      );
+    }
+  }
+
+  /// يحدّث قائمة القرّاء من `swift-api` (`{"list": true}`) مع الإبقاء على القائمة المحفوظة عند الفشل.
+  Future<void> refreshRecitersCatalog() async {
+    if (_disposed || _isRefreshingCatalog) {
+      return;
+    }
+    if (_source is! QuranRecitationCatalogSource) {
+      return;
+    }
+    _isRefreshingCatalog = true;
+    try {
+      final fetched = await _source.fetchRecitersList();
+      if (_disposed) {
+        return;
+      }
+      _remoteReciters = List<ReciterCatalogEntry>.unmodifiable(fetched);
+      _catalog = mergeReciterCatalog(remote: _remoteReciters);
+      final currentId = _activeReciterEntry.id;
+      for (final entry in _catalog) {
+        if (entry.id == currentId) {
+          _activeReciterEntry = entry;
+          break;
+        }
+      }
+      _safeNotify();
+      final persistCallback = onRemoteRecitersUpdated;
+      if (persistCallback != null) {
+        unawaited(
+          persistCallback(_remoteReciters).catchError(
+            (Object error, StackTrace stackTrace) {
+              debugPrint(
+                'QuranRecitationController: saving remote reciters failed: $error',
+              );
+            },
+          ),
+        );
+      }
+    } catch (error) {
+      // الإبقاء على القائمة المدمجة وآخر قائمة محفوظة عند تعذّر التحديث.
+      debugPrint(
+        'QuranRecitationController: refreshRecitersCatalog failed: $error',
+      );
+    } finally {
+      _isRefreshingCatalog = false;
+    }
+  }
+
+  /// يبدّل القارئ المدمج ويحفظ الاختيار ويوقف الصوت الحالي ثم يحمّل القارئ الجديد من نفس الآية إن كانت متاحة.
   Future<void> selectReciter(
     RecitationReciter next, {
     bool autoPlay = true,
+  }) =>
+      selectReciterEntry(
+        ReciterCatalogEntry.fromBuiltIn(next),
+        autoPlay: autoPlay,
+      );
+
+  /// يبدّل القارئ (مدمجاً أو قادماً من الخادم) ويحفظ الاختيار ويبدأ تحميله بأمان.
+  Future<void> selectReciterEntry(
+    ReciterCatalogEntry next, {
+    bool autoPlay = true,
   }) async {
-    if (_disposed || next == _reciter) {
+    if (_disposed || next.id == _activeReciterEntry.id) {
       return;
     }
     final preservedAyah = autoPlay && isActive
@@ -1088,7 +1229,7 @@ class QuranRecitationController extends ChangeNotifier {
         : null;
     _pendingStartAyah = preservedAyah;
     _clearAyahQueue();
-    _reciter = next;
+    _activeReciterEntry = next;
     ++_loadOpId;
     _currentTrackSourceName = null;
     _currentTimestamps = const <AyahTimestamp>[];
@@ -1096,14 +1237,27 @@ class QuranRecitationController extends ChangeNotifier {
     _hasLoadedCurrentUrl = false;
     _resumeAfterInterruption = false;
 
-    final persistCallback = onReciterChanged;
-    if (persistCallback != null) {
+    final builtIn = next.builtIn;
+    final persistReciter = onReciterChanged;
+    if (builtIn != null && persistReciter != null) {
       unawaited(
-        persistCallback(next).catchError((Object error, StackTrace stackTrace) {
+        persistReciter(builtIn).catchError((Object error, StackTrace stackTrace) {
           debugPrint(
-            'QuranRecitationController: saving reciter ${next.id} failed: $error',
+            'QuranRecitationController: saving reciter ${builtIn.id} failed: $error',
           );
         }),
+      );
+    }
+    final persistReciterId = onReciterIdChanged;
+    if (persistReciterId != null) {
+      unawaited(
+        persistReciterId(next.id).catchError(
+          (Object error, StackTrace stackTrace) {
+            debugPrint(
+              'QuranRecitationController: saving reciterId ${next.id} failed: $error',
+            );
+          },
+        ),
       );
     }
 
