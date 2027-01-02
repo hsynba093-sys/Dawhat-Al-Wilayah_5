@@ -3,10 +3,14 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/karbalai-timestamps.yml]
+    paths: [.github/workflows/karbalai-timestamps.yml, tools/karbalai_links.txt]
 
 permissions:
   contents: write
+
+concurrency:
+  group: karbalai
+  cancel-in-progress: true
 
 jobs:
   surah:
@@ -44,20 +48,20 @@ jobs:
               return ayat
 
           def download(surah):
-              for attempt in range(3):
+              urls = [f"https://media.midad.com/resources/ar/recitations/53409/465426/{surah:03d}.mp3"]
+              if os.path.exists("tools/karbalai_links.txt"):
+                  urls += [l.strip() for l in open("tools/karbalai_links.txt", encoding="utf-8")
+                           if f"/{surah:03d}.mp3" in l]
+              for url in reversed(urls):
                   try:
-                      page = requests.get(f"https://midad.com/recitation/{257477 + surah}",
-                                          headers={"User-Agent": "Mozilla/5.0"}, timeout=60).text
-                      page = html.unescape(page.replace("\\/", "/").replace("\\u0026", "&"))
-                      url = re.search(r'https://[^\s"\'<>\\]+?/465426/%03d\.mp3[^\s"\'<>\\]*' % surah, page).group(0)
-                      r = requests.get(url, timeout=900)
-                      r.raise_for_status()
-                      open("audio.mp3", "wb").write(r.content)
-                      return
-                  except Exception:
-                      if attempt == 2:
-                          raise
-                      time.sleep(30)
+                      r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=900)
+                      print(url.split("?")[0], r.status_code, r.headers.get("content-type"), len(r.content))
+                      if r.ok and len(r.content) > 10000 and "html" not in r.headers.get("content-type", ""):
+                          open("audio.mp3", "wb").write(r.content)
+                          return
+                  except requests.RequestException as e:
+                      print(type(e).__name__)
+              sys.exit("ما گدرت أنزّل الصوت")
 
           def align(surah, ayat, words):
               ref, owner = "", []
